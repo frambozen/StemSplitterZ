@@ -54,8 +54,13 @@ final class Helper: @unchecked Sendable {
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         process.standardInput = input
         process.standardOutput = output
-        FileManager.default.createFile(atPath: Helper.log.path, contents: nil)
+        // Earlier runs stay in the log, so a problem can be read after reopening the app.
+        let size = (try? FileManager.default.attributesOfItem(atPath: Helper.log.path)[.size] as? Int) ?? nil
+        if size == nil || size! > 2 << 20 {
+            FileManager.default.createFile(atPath: Helper.log.path, contents: nil)
+        }
         if let log = try? FileHandle(forWritingTo: Helper.log) {
+            log.seekToEndOfFile()
             process.standardError = log
         }
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in

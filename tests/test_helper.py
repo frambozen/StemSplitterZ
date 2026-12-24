@@ -384,6 +384,10 @@ def test_recorded_cue_voice(app, tmp_path):
     assert "voice" not in line["cues"][0]
     assert edit("rename_cue", index=1, name="Reff")["cues"][1]["voice"] == name  # kept through edits
     assert edit("detect_beats")["cues"][1]["voice"] == name
+    moved = edit("move_cue", index=1, t=2.5)["cues"]  # before the other cue now, exactly where asked
+    assert [(c["t"], c["name"], c.get("voice")) for c in moved][0] == (2.5, "Reff", name)
+    assert edit("move_cue", index=0, t=moved[1]["t"] + 0.01)["cues"] == moved  # not onto another cue
+    assert edit("move_cue", index=0, t=12.0)["cues"][1]["voice"] == name
 
     made = app.ask("save_mix", song="Voice", gains=[0.001] * 6, click=0, cue=1, speed=100, key=0,
                    routes={}, lang="en")

@@ -115,7 +115,16 @@ struct CueListView: View {
                     HStack(spacing: 12) {
                         Text("\(index + 1)").monospacedDigit().frame(width: 22, alignment: .trailing)
                         CueName(name: cue.name) { model.edit("rename_cue", ["index": index, "name": $0]) }
-                        Text(clockText(cue.t)).monospacedDigit().foregroundStyle(.secondary)
+                        CueTime(time: cue.t) { model.moveCue(index, to: $0) }
+                        HStack(spacing: 4) {
+                            Button { model.moveCue(index, beats: -1) } label: { Image(systemName: "chevron.left") }
+                                .help(model.t("Ke ketukan sebelumnya", "To the previous beat"))
+                            Button { model.moveCue(index, beats: 1) } label: { Image(systemName: "chevron.right") }
+                                .help(model.t("Ke ketukan berikutnya", "To the next beat"))
+                            Button(model.t("Di sini", "Here")) { model.moveCueToPlayhead(index) }
+                                .help(model.t("Pindahkan cue ke posisi pemutaran", "Move the cue to the playhead"))
+                        }
+                        .disabled(model.recordingCue != nil)
                         VoiceButtons(index: index, recorded: cue.voice != nil)
                         Button(model.t("Hapus", "Delete")) { model.edit("remove_cue", ["index": index]) }
                             .disabled(model.recordingCue != nil)
@@ -152,6 +161,31 @@ private struct VoiceButtons: View {
                     .disabled(model.recordingCue != nil)
             }
         }
+    }
+}
+
+/// A cue's time to the millisecond; saves when Return is pressed or the field is left.
+private struct CueTime: View {
+    let time: Double
+    let save: (Double) -> Void
+    @State private var text = ""
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        TextField("", text: $text)
+            .textFieldStyle(.roundedBorder)
+            .monospacedDigit()
+            .multilineTextAlignment(.trailing)
+            .frame(width: 92)
+            .focused($editing)
+            .help("m:ss.mmm")
+            .onAppear { text = preciseClockText(time) }
+            .onChange(of: time) { _, new in text = preciseClockText(new) }
+            .onSubmit { editing = false } // gives the space bar back to playback
+            .onChange(of: editing) { _, now in
+                guard !now else { return }
+                if let new = parseClock(text), abs(new - time) >= 0.0005 { save(new) } else { text = preciseClockText(time) }
+            }
     }
 }
 

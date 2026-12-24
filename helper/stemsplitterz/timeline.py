@@ -84,6 +84,13 @@ def edit(line, action, at=0.0, **given):
                                  for i, c in enumerate(cues)]}
     if action == "remove_cue":
         return {**line, "cues": [c for i, c in enumerate(cues) if i != given["index"]]}
+    if action == "move_cue":
+        # Exactly where asked, unlike add_cue; name and recorded voice go along.
+        i, t = int(given["index"]), max(0.0, float(given["t"]))
+        others = [c for k, c in enumerate(cues) if k != i]
+        if not 0 <= i < len(cues) or any(abs(c["t"] - t) < 0.05 for c in others):
+            return line
+        return {**line, "cues": sorted([*others, {**cues[i], "t": round(t, 4)}], key=lambda c: c["t"])}
 
     if action in ("set_chord", "new_chord", "remove_chord"):
         i, shift = max(_at(chords, at), 0), int(given.get("key", 0))

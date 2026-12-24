@@ -17,6 +17,21 @@ final class Pulse: ObservableObject {
     @Published var waiting = false
 }
 
+/// Reports when a recorder has finished writing its file, which can be after stop() returns.
+private final class TakeDone: NSObject, AVAudioRecorderDelegate {
+    var finished: (Bool) -> Void = { _ in }
+
+    func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        let finished = self.finished
+        DispatchQueue.main.async { finished(flag) }
+    }
+
+    func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
+        let finished = self.finished
+        DispatchQueue.main.async { finished(false) }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     enum Screen { case starting, setup, start, splitting, mixer }
@@ -78,6 +93,7 @@ final class AppModel: ObservableObject {
     private var testTask: Task<Void, Never>?
     private var recorder: AVAudioRecorder?
     private var take: URL?
+    private let takeDone = TakeDone()
     private var hearing: NSSound?
     private var taps: [Date] = []
     private var tapTask: Task<Void, Never>?
@@ -587,6 +603,23 @@ final class AppModel: ObservableObject {
 
     func addCue() { edit("add_cue", ["word": t("Bagian", "Section")]) }
 
+    /// Moves a cue to exactly `time`, within the song.
+    func moveCue(_ index: Int, to time: Double) {
+        guard let song, line.cues.indices.contains(index) else { return }
+        edit("move_cue", ["index": index, "t": min(max(0, time), song.seconds)])
+    }
+
+    /// Moves a cue to the playhead, the way a new cue would start there.
+    func moveCueToPlayhead(_ index: Int) { moveCue(index, to: player.position + AppModel.edge) }
+
+    /// Moves a cue to the next beat (`step` 1) or the previous one (`step` -1).
+    func moveCue(_ index: Int, beats step: Int) {
+        guard line.cues.indices.contains(index) else { return }
+        let time = line.cues[index].t
+        let beat = step > 0 ? lowerBound(line.beats, time + 0.02) : lowerBound(line.beats, time - 0.02) - 1
+        if line.beats.indices.contains(beat) { moveCue(index, to: line.beats[beat]) }
+    }
+
     // MARK: - Recorded cue voices
 
     /// Longest take; the helper keeps the same.
@@ -637,21 +670,35 @@ final class AppModel: ObservableObject {
                 problem = t("Mikrofon tidak bisa dibuka.", "The microphone couldn't be opened.")
                 return
             }
+            // The recorder says when its file is complete, whether stopped or at the time limit.
+            takeDone.finished = { [weak recorder] whole in
+                MainActor.assumeIsolated {
+                    if let recorder { self.finishTake(recorder, whole: whole) }
+                }
+            }
+            recorder.delegate = takeDone
             self.recorder = recorder
             take = file
             recordingCue = index
             problem = nil
-            try? await Task.sleep(nanoseconds: UInt64(AppModel.takeSeconds * 1_000_000_000) + 100_000_000)
-            if self.recorder === recorder { stopRecording() }
         }
     }
 
+    /// Stops the recording; the take is kept once the recorder has finished writing it.
     func stopRecording() {
-        guard let recorder, let take, let index = recordingCue, let song else { return }
-        recorder.stop()
-        self.recorder = nil
+        recorder?.stop()
+    }
+
+    private func finishTake(_ finished: AVAudioRecorder, whole: Bool) {
+        guard finished === recorder, let take, let index = recordingCue, let song else { return }
+        recorder = nil
         self.take = nil
         recordingCue = nil
+        guard whole else {
+            problem = t("Rekaman gagal. Coba lagi.", "The recording failed. Try again.")
+            try? FileManager.default.removeItem(at: take)
+            return
+        }
         setVoice(cue: index, path: take.path, song: song.song) {
             try? FileManager.default.removeItem(at: take)
         }

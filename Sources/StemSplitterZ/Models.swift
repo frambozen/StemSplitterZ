@@ -176,6 +176,22 @@ func clockText(_ seconds: Double) -> String {
     return String(format: "%d:%02d", whole / 60, whole % 60)
 }
 
+/// Minutes, seconds and milliseconds, as "1:05.250".
+func preciseClockText(_ seconds: Double) -> String {
+    let ms = Int((max(0, seconds) * 1000).rounded())
+    return String(format: "%d:%02d.%03d", ms / 60000, ms / 1000 % 60, ms % 1000)
+}
+
+/// "1:05.25", "1:05" or "65.25" as seconds; nil when it is not a time.
+func parseClock(_ text: String) -> Double? {
+    let parts = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        .split(separator: ":", omittingEmptySubsequences: false)
+    guard (1...2).contains(parts.count), let seconds = Double(parts[parts.count - 1]), seconds >= 0 else { return nil }
+    if parts.count == 1 { return seconds }
+    guard let minutes = Int(parts[0]), minutes >= 0, seconds < 60 else { return nil }
+    return Double(minutes) * 60 + seconds
+}
+
 /// The first index whose value is not below `x`.
 func lowerBound(_ list: [Double], _ x: Double) -> Int {
     var low = 0

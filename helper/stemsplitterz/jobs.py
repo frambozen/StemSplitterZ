@@ -258,9 +258,9 @@ class Studio:
             except (OSError, sf.LibsndfileError):
                 raise audio.StemError("unreadable")
             data = data.mean(1)
-            loud = np.flatnonzero(np.abs(data) > 0.1 * (np.abs(data).max() + 1e-9))
-            if not len(loud) or np.abs(data).max() < 1e-3:
+            if not len(data) or np.abs(data).max() < 1e-3:
                 raise audio.StemError("empty")
+            loud = np.flatnonzero(np.abs(data) > 0.1 * np.abs(data).max())
             # From just before the first sound to just after the last, so it lands on time.
             start, end = max(0, loud[0] - int(0.02 * rate)), min(len(data), loud[-1] + int(0.08 * rate))
             data = data[start:end][:VOICE_SECONDS * rate]
