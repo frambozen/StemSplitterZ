@@ -13,6 +13,23 @@ struct MixerView: View {
                 SidebarView()
             }
         }
+        .navigationSubtitle(model.note)
+        .toolbar {
+            ToolbarItem(placement: .navigation) { PlayButton(pulse: model.pulse) }
+            ToolbarItem(placement: .principal) { PlaceView(playhead: model.playhead, pulse: model.pulse) }
+            ToolbarItemGroup(placement: .primaryAction) {
+                Group {
+                    Button { model.saveMix() } label: { Label(model.t("Simpan mix ini", "Save this mix"), systemImage: "square.and.arrow.down") }
+                        .help(model.t("Simpan mix ini", "Save this mix"))
+                    Button { model.reveal() } label: { Label(model.t("Buka di Finder", "Show in Finder"), systemImage: "folder") }
+                        .help(model.t("Buka di Finder", "Show in Finder"))
+                }
+                .disabled(model.preview)
+                Button { model.sidebarOn.toggle() } label: { Label(model.t("Panel samping", "Sidebar"), systemImage: "sidebar.right") }
+                    .help(model.sidebarOn ? model.t("Sembunyikan panel samping", "Hide the sidebar")
+                                          : model.t("Tampilkan panel samping", "Show the sidebar"))
+            }
+        }
     }
 
     private var main: some View {
@@ -26,23 +43,17 @@ struct MixerView: View {
                     } else {
                         Button(model.t("Semua lagu", "All songs")) { model.goHome() }
                     }
-                    Button { model.sidebarOn.toggle() } label: { Image(systemName: "sidebar.right") }
-                        .help(model.sidebarOn ? model.t("Sembunyikan panel samping", "Hide the sidebar")
-                                              : model.t("Tampilkan panel samping", "Show the sidebar"))
                 }
                 if model.preview { ProgressView(value: model.job?.progress ?? 0) }
-                BoardView(pulse: model.pulse)
-                TransportView(playhead: model.playhead, pulse: model.pulse)
-                if !model.preview { PracticeView() }
                 if let problem = model.problem { Warning(problem) }
                 LostView()
-                Text(model.note).foregroundStyle(.secondary).textSelection(.enabled)
+                BoardView(pulse: model.pulse)
                 if !model.preview {
                     ChordsView(pulse: model.pulse)
                     CueListView()
                 }
-                Text(model.t("Pintasan: Spasi putar, C tambah cue, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya.",
-                             "Shortcuts: Space plays, C adds a cue, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice."))
+                Text(model.t("Pintasan: Spasi putar, Return kembali ke awal, C tambah cue, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya.",
+                             "Shortcuts: Space plays, Return goes back to the start, C adds a cue, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             .padding(28)
@@ -61,6 +72,8 @@ struct SidebarView: View {
             VStack(alignment: .leading, spacing: 24) {
                 ViewControls()
                 if !model.preview {
+                    Divider()
+                    PracticeView()
                     Divider()
                     FixBeatView()
                     Divider()
@@ -519,33 +532,38 @@ struct ClickControls: View {
     }
 }
 
-struct TransportView: View {
+/// Play and pause, at the left of the toolbar.
+struct PlayButton: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var pulse: Pulse
+
+    var body: some View {
+        Button { model.togglePlay() } label: {
+            Label(pulse.playing ? model.t("Jeda", "Pause") : model.t("Putar", "Play"),
+                  systemImage: pulse.playing ? "pause.fill" : "play.fill")
+                .labelStyle(.titleAndIcon)
+                .frame(minWidth: 72)
+        }
+        .buttonStyle(.borderedProminent)
+        .help(model.t("Putar atau jeda (Spasi)", "Play or pause (Space)"))
+    }
+}
+
+/// Time, beat lights and bar, in the middle of the toolbar.
+struct PlaceView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var playhead: Playhead
     @ObservedObject var pulse: Pulse
 
     var body: some View {
-        HStack(spacing: 14) {
-            Button { model.togglePlay() } label: {
-                Label(pulse.playing ? model.t("Jeda", "Pause") : model.t("Putar", "Play"),
-                      systemImage: pulse.playing ? "pause.fill" : "play.fill")
-                    .frame(minWidth: 84)
-            }
-            .controlSize(.large)
-            .buttonStyle(.borderedProminent)
+        HStack(spacing: 12) {
             Text("\(clockText(playhead.time)) / \(clockText(model.song?.seconds ?? 0))").monospacedDigit()
             lights
-            Text(place).foregroundStyle(.secondary).monospacedDigit()
+            Text(place).foregroundStyle(.secondary).monospacedDigit().frame(minWidth: 56, alignment: .leading)
             if pulse.waiting && pulse.playing {
-                Label(model.t("Menunggu bagian ini diStemSplitterZ", "Waiting for this part to be split"), systemImage: "hourglass")
-                    .foregroundStyle(.secondary)
+                Image(systemName: "hourglass").foregroundStyle(.secondary)
+                    .help(model.t("Menunggu bagian ini diStemSplitterZ", "Waiting for this part to be split"))
             }
-            Spacer()
-            Group {
-                Button(model.t("Simpan mix ini", "Save this mix")) { model.saveMix() }
-                Button(model.t("Buka di Finder", "Show in Finder")) { model.reveal() }
-            }
-            .disabled(model.preview)
         }
     }
 
@@ -576,17 +594,18 @@ struct PracticeView: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        HStack(spacing: 28) {
+        SideSection(title: model.t("Tempo dan nada", "Speed and key")) {
             stepper(model.t("Tempo", "Speed"), "\(model.wanted.speed)%", width: 48,
                     less: model.wanted.speed > 50, more: model.wanted.speed < 125) { change in
                 model.want(speed: model.wanted.speed + change * 5)
             }
-            stepper(model.t("Nada", "Key"), keyText, width: 130,
+            .help(model.t("[ dan ] mengubah tempo", "[ and ] change the speed"))
+            stepper(model.t("Nada", "Key"), keyText, width: 112,
                     less: model.wanted.key > -6, more: model.wanted.key < 6) { change in
                 model.want(key: model.wanted.key + change)
             }
             if model.wanted != Practice() {
-                Button(model.t("Kembali normal", "Back to normal")) { model.want(speed: 100, key: 0) }
+                SideButton(model.t("Kembali normal", "Back to normal")) { model.want(speed: 100, key: 0) }
             }
         }
     }
@@ -602,7 +621,8 @@ struct PracticeView: View {
     private func stepper(_ title: String, _ value: String, width: CGFloat, less: Bool, more: Bool,
                          change: @escaping (Int) -> Void) -> some View {
         HStack(spacing: 8) {
-            Text(title).font(.headline)
+            Text(title)
+            Spacer(minLength: 4)
             Button { change(-1) } label: { Image(systemName: "minus") }
                 .disabled(!less)
                 .accessibilityLabel(title + " −")

@@ -74,10 +74,16 @@ struct StemSplitterZApp: App {
 
 @MainActor
 private func handleKey(_ event: NSEvent, _ model: AppModel) -> Bool {
-    guard model.screen == .mixer, !event.isARepeat, !model.preview || event.charactersIgnoringModifiers == " ",
+    let toStart = event.keyCode == 36 || event.keyCode == 76 // Return, and Enter on a number pad
+    guard model.screen == .mixer, !event.isARepeat,
+          !model.preview || event.charactersIgnoringModifiers == " " || toStart,
           event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
           !(NSApp.keyWindow?.firstResponder is NSTextView),
           let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
+    if toStart {
+        model.seek(0) // back to the beginning; playing goes on from there
+        return true
+    }
     switch key {
     case " ": model.togglePlay()
     case "c": model.addCue()
