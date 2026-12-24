@@ -1,0 +1,177 @@
+import SwiftUI
+
+/// A titled group of controls in the sidebar.
+struct SideSection<Content: View>: View {
+    let title: String
+    var detail = ""
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            (Text(title).font(.headline) + Text(detail.isEmpty ? "" : "  " + detail).foregroundColor(.secondary))
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Sidebar buttons, one under the other at the same width.
+struct SideButton: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { Text(title).frame(maxWidth: .infinity) }
+    }
+}
+
+struct OutputsView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        SideSection(title: model.t("Output audio", "Audio outputs"),
+                    detail: model.t("\(model.outputs) tersedia", "\(model.outputs) available")) {
+            Picker(model.t("Perangkat", "Device"), selection: Binding(get: { model.deviceChoice }, set: { model.choose(device: $0) })) {
+                Text(model.t("Ikuti output Mac", "Follow the Mac's output")).tag("")
+                ForEach(model.devices) { device in
+                    Text("\(device.name) (\(device.outputs))").tag(device.uid)
+                }
+                if model.deviceMissing {
+                    Text(model.t("Tidak tersambung", "Not connected")).tag(model.deviceChoice)
+                }
+            }
+            .labelsHidden()
+            Text(help).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            SideButton(stage) { model.stageSetup() }
+            SideButton(model.t("Semua ke 1–2", "Everything to 1–2")) { model.setRoutes([:]) }
+            SideButton(model.t("Tes output", "Test outputs")) { model.testOutputs() }.disabled(model.outputs == 0)
+        }
+    }
+
+    private var stage: String {
+        model.outputs > 2
+            ? model.t("Setelan panggung (cue + klik ke 3–4)", "Stage setup (cues + click to 3–4)")
+            : model.t("Setelan panggung (cue + klik kiri, musik kanan)", "Stage setup (cues + click left, music right)")
+    }
+
+    private var help: String {
+        model.outputs > 2
+            ? model.t("Setelan panggung memindahkan cue dan metronom ke output 3–4, jadi penonton hanya mendengar musik.",
+                      "Stage setup moves cues and metronome to outputs 3–4, so the audience hears only the music.")
+            : model.t("Perangkat ini punya 2 output. Setelan panggung menaruh cue dan metronom di kiri, musik di kanan.",
+                      "This device has 2 outputs. Stage setup puts cues and metronome on the left and music on the right.")
+    }
+}
+
+struct FixBeatView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        SideSection(title: model.t("Perbaiki ketukan", "Fix the beat"), detail: tempo) {
+            if !model.line.sure || model.line.beats.isEmpty {
+                Text(model.t("Ketukan lagu ini kurang jelas, jadi kliknya mungkin meleset.",
+                             "This song's beat is hard to hear, so the click may be off."))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                SideButton(model.t("½ tempo", "Half tempo")) { model.edit("half") }.disabled(model.line.bpm < 50)
+                SideButton(model.t("2× tempo", "Double tempo")) { model.edit("double") }
+                    .disabled(model.line.bpm > 170 || model.line.beats.isEmpty)
+            }
+            HStack(spacing: 8) {
+                SideButton(model.t("Ini ketukan 1", "This is beat 1")) { model.edit("beat_one") }.disabled(model.line.beats.isEmpty)
+                SideButton(model.t("Ketuk tempo", "Tap tempo")) { model.tapTempo() }
+            }
+            Picker(model.t("Ketukan per bar", "Beats per bar"),
+                   selection: Binding(get: { model.line.perBar }, set: { model.edit("meter", ["per_bar": $0]) })) {
+                ForEach(2..<8, id: \.self) { Text("\($0)").tag($0) }
+            }
+            SideButton(model.t("Deteksi ulang", "Detect again")) { model.edit("detect_beats") }.disabled(model.busy)
+        }
+    }
+
+    private var tempo: String {
+        guard model.line.bpm > 0 else { return "" }
+        let own = Int(model.line.bpm.rounded())
+        let speed = model.practice.speed
+        if speed == 100 { return "\(own) BPM" }
+        return "\(Int((model.line.bpm * Double(speed) / 100).rounded())) BPM (\(own) × \(speed)%)"
+    }
+}
+
+struct CueListView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if !model.line.cues.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(model.name(.cue)).font(.headline)
+                ForEach(Array(model.line.cues.enumerated()), id: \.element.t) { index, cue in
+                    HStack(spacing: 12) {
+                        Text("\(index + 1)").monospacedDigit().frame(width: 22, alignment: .trailing)
+                        CueName(name: cue.name) { model.edit("rename_cue", ["index": index, "name": $0]) }
+                        Text(clockText(cue.t)).monospacedDigit().foregroundStyle(.secondary)
+                        VoiceButtons(index: index, recorded: cue.voice != nil)
+                        Button(model.t("Hapus", "Delete")) { model.edit("remove_cue", ["index": index]) }
+                            .disabled(model.recordingCue != nil)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Record, hear and undo the cue's own voice.
+private struct VoiceButtons: View {
+    @EnvironmentObject private var model: AppModel
+    let index: Int
+    let recorded: Bool
+
+    var body: some View {
+        let recording = model.recordingCue == index
+        HStack(spacing: 6) {
+            Button { model.record(cue: index) } label: {
+                Label(recording ? model.t("Stop", "Stop") : (recorded ? model.t("Rekam ulang", "Re-record") : model.t("Rekam suara", "Record voice")),
+                      systemImage: recording ? "stop.circle.fill" : "mic")
+            }
+            .tint(recording ? .red : nil)
+            .foregroundStyle(recording ? Color.red : Color.primary)
+            .disabled(model.recordingCue != nil && !recording)
+            .help(model.t("Rekam suara pengumuman cue ini, maksimal 6 detik", "Record this cue's announcement, up to 6 seconds"))
+            Button { model.hearVoice(cue: index) } label: { Image(systemName: "play.fill") }
+                .help(model.t("Dengarkan suara cue", "Hear the cue's voice"))
+                .disabled(model.recordingCue != nil)
+            if recorded {
+                Button { model.clearVoice(cue: index) } label: { Image(systemName: "arrow.uturn.backward") }
+                    .help(model.t("Pakai nama yang diucapkan lagi", "Go back to the spoken name"))
+                    .disabled(model.recordingCue != nil)
+            }
+        }
+    }
+}
+
+/// Saves when Return is pressed or the field is left.
+private struct CueName: View {
+    let name: String
+    let save: (String) -> Void
+    @State private var text = ""
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        TextField("", text: $text)
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 280)
+            .focused($editing)
+            .onAppear { text = name }
+            .onChange(of: name) { _, new in text = new }
+            .onSubmit { editing = false } // gives the space bar back to playback
+            .onChange(of: editing) { _, now in
+                if !now, text != name { save(text) }
+            }
+    }
+}

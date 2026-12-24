@@ -1,0 +1,9 @@
+numpy
+soundfile==0.14.0
+soxr
+python-stretch==0.3.1
+yt-dlp
+# Apple silicon: MLX on the GPU. engine.py relies on this exact version.
+demucs-mlx==1.6.1; sys_platform == "darwin" and platform_machine == "arm64"
+# Intel: PyTorch on the CPU.
+demucs==4.1.0; sys_platform == "darwin" and platform_machine == "x86_64"

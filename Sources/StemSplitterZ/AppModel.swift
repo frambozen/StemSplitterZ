@@ -1,0 +1,880 @@
+import AppKit
+import AVFoundation
+import SwiftUI
+
+/// Changes many times a second, so only the playhead and the time watch it.
+final class Playhead: ObservableObject {
+    @Published var time = 0.0
+}
+
+/// Changes on each beat, so the chord chart and lights watch this instead.
+final class Pulse: ObservableObject {
+    @Published var playing = false
+    @Published var beat = -1
+    @Published var chord = -1
+    @Published var cue = -1
+    @Published var count = 0
+    @Published var waiting = false
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    enum Screen { case starting, setup, start, splitting, mixer }
+
+    /// Sections begin just before their first hit, as in engine.c.
+    static let edge = 0.01
+
+    let playhead = Playhead()
+    let pulse = Pulse()
+    private let helper = Helper()
+    private let player = Player()
+
+    @Published var screen = Screen.starting
+    @Published var lang = Locale.preferredLanguages.first?.hasPrefix("en") == true ? "en" : "id"
+    @Published var hello: Hello?
+    @Published var songs: [SongItem] = []
+    @Published var problem: String?
+    @Published var note = ""
+
+    @Published var job: Job?
+    @Published var jobName = ""
+    /// The mixer shows a song that is still being split.
+    @Published var preview = false
+    @Published var readyCells: [Bool] = []
+    @Published var cellSeconds = 10.0
+
+    @Published var song: Song?
+    @Published var wave: Wave?
+    @Published var line = Line()
+    /// How many times closer than the whole song the tracks are, and where they start.
+    @Published var zoom = 1.0
+    @Published var viewStart = 0.0
+    @Published var gridOn = true
+    @Published var sidebarOn = true
+    /// The cue whose voice is being recorded.
+    @Published var recordingCue: Int?
+    @Published var practice = Practice()
+    @Published var wanted = Practice()
+    @Published var loop: ClosedRange<Double>?
+    @Published var busy = false
+
+    @Published var levels: [Source: Double] = [.click: 0.8]
+    @Published var muted: Set<Source> = []
+    @Published var soloed: Set<Source> = []
+    @Published var clickOn = false
+    @Published var voiceOn = false
+    @Published var countIn = false
+
+    @Published var devices: [Device] = []
+    @Published var deviceChoice = ""
+    @Published var outputs = 0
+    @Published var routes: [String: [Int]] = [:]
+
+    private var files: [String] = []
+    private var family = 0
+    private var opened: URL?
+    private var voices: [String: String] = [:]
+    private var practiceTask: Task<Void, Never>?
+    private var testTask: Task<Void, Never>?
+    private var recorder: AVAudioRecorder?
+    private var take: URL?
+    private var hearing: NSSound?
+    private var taps: [Date] = []
+    private var tapTask: Task<Void, Never>?
+    private var timer: Timer?
+    private var openDevice: Device?
+    private var seenChanges = -1
+    private var awake: NSObjectProtocol?
+
+    /// Indonesian and English side by side, so neither can be forgotten.
+    func t(_ indonesian: String, _ english: String) -> String { lang == "id" ? indonesian : english }
+
+    // MARK: - Starting
+
+    func begin() {
+        guard screen == .starting else { return }
+        guard FileManager.default.isExecutableFile(atPath: Helper.python.path) else {
+            screen = .setup
+            return
+        }
+        Task {
+            do {
+                try helper.start()
+                let hello: Hello = try await helper.ask("hello")
+                self.hello = hello
+                lang = hello.settings.lang ?? lang
+                routes = hello.settings.routes
+                deviceChoice = hello.settings.device
+                songs = try await helper.ask("songs")
+                screen = .start
+                if let opened { split(opened) }
+            } catch {
+                problem = message(error)
+                screen = .setup
+            }
+        }
+        for source in Source.allCases { applyRoute(source) }
+        applyLevels()
+        checkDevices()
+        let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func quit() {
+        player.pause()
+        helper.stop()
+    }
+
+    func setLanguage(_ new: String) {
+        lang = new
+        saveSettings(["lang": new])
+        loadVoices()
+    }
+
+    private func saveSettings(_ change: [String: Any]) {
+        Task {
+            do { let _: Settings = try await helper.ask("save_settings", ["change": change]) }
+            catch { problem = message(error) }
+        }
+    }
+
+    // MARK: - Splitting
+
+    func split(_ url: URL) {
+        if screen == .starting { // opened by dropping a song on the Dock icon
+            opened = url
+            return
+        }
+        guard screen == .start || screen == .mixer, job == nil else { return }
+        player.pause()
+        problem = nil
+        jobName = url.deletingPathExtension().lastPathComponent
+        screen = .splitting
+        Task {
+            do {
+                var job: Job = try await helper.ask("split", ["path": url.path])
+                self.job = job
+                while job.running {
+                    if let preview = job.preview, preview.ready.contains(true) { listen(preview) }
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                    job = try await helper.ask("job", ["id": job.id])
+                    self.job = job
+                }
+                if let error = job.error { throw Helper.Failure(code: error) }
+                if let name = job.song {
+                    if preview { try await finish(name) } else { try await show(name) }
+                } else {
+                    leavePreview()
+                }
+                songs = try await helper.ask("songs")
+            } catch {
+                problem = message(error)
+                leavePreview()
+            }
+            self.job = nil
+        }
+    }
+
+    func splitURL(_ urlString: String) {
+        guard screen == .start || screen == .mixer, job == nil else { return }
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        player.pause()
+        problem = nil
+        jobName = "URL"
+        screen = .splitting
+        Task {
+            do {
+                var job: Job = try await helper.ask("split_url", ["url": trimmed])
+                jobName = job.name   // use the title yt-dlp found
+                self.job = job
+                while job.running {
+                    if let preview = job.preview, preview.ready.contains(true) { listen(preview) }
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                    job = try await helper.ask("job", ["id": job.id])
+                    self.job = job
+                }
+                if let error = job.error { throw Helper.Failure(code: error) }
+                if let name = job.song {
+                    if preview { try await finish(name) } else { try await show(name) }
+                } else {
+                    leavePreview()
+                }
+                songs = try await helper.ask("songs")
+            } catch {
+                problem = message(error)
+                leavePreview()
+            }
+            self.job = nil
+        }
+    }
+
+    /// Shows the mixer as soon as the first part is split, and follows along after that.
+    private func listen(_ new: Preview) {
+        readyCells = new.ready
+        cellSeconds = new.cell
+        player.ready(new.ready, cell: new.cell)
+        if preview {
+            song?.peaks = new.peaks
+        } else if screen == .splitting {
+            family += 1
+            song = Song(song: jobName, folder: "", seconds: new.seconds, peaks: new.peaks)
+            wave = nil
+            zoomToFit()
+            line = Line()
+            files = new.files
+            practice = Practice()
+            wanted = Practice()
+            loop = nil
+            resetMixer()
+            player.seek(0)
+            guard rebuild() else { return } // not readable yet: stay on the progress screen
+            preview = true
+            screen = .mixer
+        }
+        let done = Int((job?.progress ?? 0) * 100)
+        note = t("Bagian lain masih diStemSplitterZ… \(done)%. Ketukan, akor, tempo, dan nada menyusul.",
+                 "Still splitting the rest… \(done)%. Beats, chords, speed and key come after.")
+    }
+
+    /// The finished stems take over where the preview is, without a gap.
+    private func finish(_ name: String) async throws {
+        let song: Song = try await helper.ask("song", ["song": name])
+        let line: Line = try await helper.ask("view", ["song": name])
+        let ready: PracticeReply = try await helper.ask("practice", ["song": name, "speed": 100, "key": 0])
+        self.song = song
+        self.line = line
+        files = ready.files
+        preview = false
+        readyCells = []
+        rebuild()
+        player.ready([], cell: cellSeconds)
+        note = t("Selesai. Keenam stem ada di ", "Finished. All six stems are in ") + song.folder
+        loadVoices()
+        loadWave(name)
+    }
+
+    private func leavePreview() {
+        guard preview || screen == .splitting else { return }
+        player.pause()
+        player.ready([], cell: cellSeconds)
+        preview = false
+        readyCells = []
+        song = nil
+        screen = .start
+    }
+
+    private func resetMixer() {
+        muted = []
+        soloed = []
+        levels = [.click: 0.8]
+        clickOn = false
+        voiceOn = false
+        countIn = false
+        applyLevels()
+    }
+
+    func cancelSplit() {
+        guard let job else { return }
+        Task { let _: Bool? = try? await helper.ask("cancel", ["id": job.id]) }
+    }
+
+    func goHome() {
+        guard screen == .mixer, !preview else { return }
+        player.pause()
+        problem = nil
+        screen = .start
+        Task { songs = (try? await helper.ask("songs")) ?? songs }
+    }
+
+    func open(_ name: String) {
+        problem = nil
+        Task {
+            do { try await show(name) } catch { problem = message(error) }
+        }
+    }
+
+    private func show(_ name: String) async throws {
+        busy = true
+        defer { busy = false }
+        let song: Song = try await helper.ask("song", ["song": name])
+        let line: Line = try await helper.ask("view", ["song": name])
+        let ready: PracticeReply = try await helper.ask("practice", ["song": name, "speed": 100, "key": 0])
+        player.pause()
+        practiceTask?.cancel()
+        family = 0
+        self.song = song
+        self.line = line
+        wave = nil
+        zoomToFit()
+        files = ready.files
+        practice = Practice()
+        wanted = Practice()
+        loop = nil
+        resetMixer()
+        player.seek(0)
+        rebuild()
+        note = t("Keenam stem ada di ", "All six stems are in ") + song.folder
+        screen = .mixer
+        loadVoices()
+        loadWave(name)
+        // A name field must not swallow the space bar when the window appears.
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        NSApp.keyWindow?.makeFirstResponder(nil)
+    }
+
+    // MARK: - Playing
+
+    @discardableResult
+    private func rebuild() -> Bool {
+        guard song != nil, files.count == 6 else { return false }
+        let spoken = line.cues.compactMap { cue in voices[voiceKey(cue)].map { (cue.t, $0) } }
+        if !player.use(files: files, speed: practice.speed, line: line, voices: spoken, loop: loop, family: family) {
+            if !preview && screen != .splitting { problem = message(Helper.Failure(code: "not_found")) }
+            return false
+        }
+        return true
+    }
+
+    private func tick() {
+        if Player.deviceChanges != seenChanges { checkDevices() }
+        let time = player.position
+        if playhead.time != time { playhead.time = time }
+        let playing = player.playing
+        if playing { reveal(time) }
+        if pulse.playing != playing {
+            pulse.playing = playing
+            keepAwake(playing)
+        }
+        let now = time + AppModel.edge + 0.002
+        update(\.beat, lowerBound(line.beats, now) - 1)
+        update(\.chord, (line.chords.lastIndex { $0.t <= now }) ?? -1)
+        update(\.cue, (line.cues.lastIndex { $0.t <= now }) ?? -1)
+        update(\.count, player.count)
+        let waiting = player.waiting
+        if pulse.waiting != waiting { pulse.waiting = waiting }
+    }
+
+    private func update(_ path: ReferenceWritableKeyPath<Pulse, Int>, _ value: Int) {
+        if pulse[keyPath: path] != value { pulse[keyPath: path] = value }
+    }
+
+    /// The Mac must not doze off in the middle of a song.
+    private func keepAwake(_ on: Bool) {
+        if on, awake == nil {
+            awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled],
+                                                          reason: "Playing a song")
+        } else if !on, let token = awake {
+            ProcessInfo.processInfo.endActivity(token)
+            awake = nil
+        }
+    }
+
+    func togglePlay() {
+        guard screen == .mixer else { return }
+        if player.playing {
+            player.pause()
+        } else if outputs == 0 {
+            problem = t("Tidak ada output audio yang bisa dibuka.", "No audio output could be opened.")
+        } else {
+            player.play(countIn: countIn)
+        }
+    }
+
+    func seek(_ time: Double) {
+        guard let song else { return }
+        let time = min(max(0, time), song.seconds)
+        player.seek(time)
+        reveal(time)
+        if preview, let job { // split that part next
+            Task { let _: Bool? = try? await helper.ask("focus", ["id": job.id, "seconds": time]) }
+        }
+    }
+
+    func seek(beat: Int) {
+        if line.beats.indices.contains(beat) { seek(line.beats[beat] - AppModel.edge) }
+    }
+
+    // MARK: - Zoom
+
+    var window: TimeWindow {
+        let seconds = max(song?.seconds ?? 1, 0.1)
+        return TimeWindow(start: viewStart, span: seconds / zoom)
+    }
+
+    /// At most four seconds across the tracks.
+    var maxZoom: Double { max(1, (song?.seconds ?? 1) / 4) }
+
+    /// Zooms so that `time` (the playhead unless given) stays where it is on screen.
+    func zoom(to level: Double, around time: Double? = nil) {
+        guard let song else { return }
+        let old = window
+        let anchor = time ?? playhead.time
+        let place = (anchor - old.start) / old.span
+        zoom = min(max(1, level), maxZoom)
+        let span = max(song.seconds, 0.1) / zoom
+        pan(to: anchor - ((0...1).contains(place) ? place : 0.5) * span)
+    }
+
+    func zoom(by factor: Double) { zoom(to: zoom * factor) }
+
+    func zoomToFit() {
+        zoom = 1
+        viewStart = 0
+    }
+
+    func pan(to start: Double) {
+        let seconds = max(song?.seconds ?? 1, 0.1)
+        let new = min(max(0, start), max(0, seconds - seconds / zoom))
+        if viewStart != new { viewStart = new }
+    }
+
+    /// Pages the tracks along so `time` stays in view.
+    private func reveal(_ time: Double) {
+        guard zoom > 1 else { return }
+        let shown = window
+        if time < shown.start || time > shown.start + shown.span * 0.92 { pan(to: time - shown.span * 0.08) }
+    }
+
+    private func loadWave(_ name: String) {
+        Task {
+            let wave: Wave? = try? await helper.ask("wave", ["song": name])
+            if song?.song == name, let wave { self.wave = wave }
+        }
+    }
+
+    // MARK: - Mixer
+
+    func applyLevels() {
+        for source in Source.allCases {
+            let on: Bool
+            switch source {
+            case .click: on = clickOn
+            case .cue: on = voiceOn
+            default: on = soloed.isEmpty ? !muted.contains(source) : soloed.contains(source)
+            }
+            player.set(source, level: levels[source] ?? 1, on: on)
+        }
+    }
+
+    func isHeard(_ source: Source) -> Bool {
+        soloed.isEmpty ? !muted.contains(source) : soloed.contains(source)
+    }
+
+    func toggleMute(_ source: Source) {
+        muted.formSymmetricDifference([source])
+        applyLevels()
+    }
+
+    func toggleSolo(_ source: Source) {
+        soloed.formSymmetricDifference([source])
+        applyLevels()
+    }
+
+    func toggleClick() {
+        guard !preview else { return }
+        clickOn.toggle()
+        applyLevels()
+    }
+
+    func toggleVoice() {
+        guard !preview else { return }
+        voiceOn.toggle()
+        applyLevels()
+    }
+
+    func setLevel(_ source: Source, _ value: Double) {
+        levels[source] = value
+        applyLevels()
+    }
+
+    func saveMix() {
+        guard let song, !preview else { return }
+        note = t("Menyimpan mix…", "Saving the mix…")
+        let gains = Source.stems.map { isHeard($0) ? levels[$0] ?? 1 : 0 }
+        let params: [String: Any] = [
+            "song": song.song, "gains": gains, "click": clickOn ? levels[.click] ?? 1 : 0,
+            "cue": voiceOn ? levels[.cue] ?? 1 : 0, "speed": practice.speed, "key": practice.key,
+            "routes": routes, "lang": lang,
+        ]
+        Task {
+            do {
+                let file: String = try await helper.ask("save_mix", params)
+                note = t("Tersimpan: ", "Saved: ") + file
+            } catch {
+                note = message(error)
+            }
+        }
+    }
+
+    func reveal() {
+        if let song { NSWorkspace.shared.open(URL(fileURLWithPath: song.folder)) }
+    }
+
+    // MARK: - Speed and key
+
+    func want(speed: Int? = nil, key: Int? = nil) {
+        guard !preview else { return }
+        wanted.speed = min(max(speed ?? wanted.speed, 50), 125)
+        wanted.key = min(max(key ?? wanted.key, -6), 6)
+        practiceTask?.cancel()
+        practiceTask = Task { await prepare(wanted) }
+    }
+
+    /// The old version keeps playing until the new one is ready.
+    private func prepare(_ goal: Practice) async {
+        guard let song else { return }
+        do {
+            try await Task.sleep(nanoseconds: 450_000_000)
+            while true {
+                let reply: PracticeReply = try await helper.ask(
+                    "practice", ["song": song.song, "speed": goal.speed, "key": goal.key])
+                try Task.checkCancellation()
+                if reply.state == "failed" { throw Helper.Failure(code: "practice") }
+                if reply.state == "ready" {
+                    let view: Line = try await helper.ask("view", ["song": song.song, "key": goal.key])
+                    try Task.checkCancellation()
+                    files = reply.files
+                    practice = goal
+                    line = view
+                    rebuild()
+                    note = t("Tempo dan nada siap.", "The new speed and key are ready.")
+                    return
+                }
+                note = t("Menyiapkan tempo dan nada… ", "Preparing the new speed and key… ")
+                    + "\(Int(reply.progress * 100))%"
+                try await Task.sleep(nanoseconds: 300_000_000)
+            }
+        } catch {
+            if error is CancellationError || Task.isCancelled { return }
+            wanted = practice
+            note = message(error)
+        }
+    }
+
+    // MARK: - Beats, chords and cues
+
+    func edit(_ action: String, _ params: [String: Any] = [:]) {
+        guard let song, !preview else { return }
+        let slow = action.hasPrefix("detect")
+        if slow {
+            busy = true
+            note = t("Menganalisis lagu…", "Listening to the song…")
+        }
+        var all = params
+        all["song"] = song.song
+        all["action"] = action
+        all["key"] = practice.key
+        all["at"] = player.position
+        Task {
+            do {
+                let new: Line = try await helper.ask("edit", all)
+                guard self.song?.song == song.song else { return }
+                line = new
+                if loop != nil { loop = section(at: player.position) }
+                rebuild()
+                loadVoices()
+                if slow { note = new.beats.isEmpty ? t("Ketukan tidak ditemukan. Coba Ketuk tempo.", "No beat found. Try Tap tempo.") : "" }
+            } catch {
+                note = message(error)
+            }
+            if slow { busy = false }
+        }
+    }
+
+    func addCue() { edit("add_cue", ["word": t("Bagian", "Section")]) }
+
+    // MARK: - Recorded cue voices
+
+    /// Longest take; the helper keeps the same.
+    static let takeSeconds = 6.0
+
+    /// Adds a cue at the playhead and records its voice straight away.
+    func addCueAndRecord() {
+        guard let song, !preview, recordingCue == nil else { return stopRecording() }
+        let at = player.position
+        var all: [String: Any] = ["word": t("Bagian", "Section")]
+        all["song"] = song.song
+        all["action"] = "add_cue"
+        all["key"] = practice.key
+        all["at"] = at
+        Task {
+            do {
+                let new: Line = try await helper.ask("edit", all)
+                guard self.song?.song == song.song else { return }
+                line = new
+                loadVoices()
+                // add_cue may have snapped to a beat, so take the cue nearest the playhead.
+                if let index = new.cues.indices.min(by: { abs(new.cues[$0].t - at) < abs(new.cues[$1].t - at) }) {
+                    record(cue: index)
+                }
+            } catch {
+                note = message(error)
+            }
+        }
+    }
+
+    /// Starts recording a voice for the cue, or stops a recording that is running.
+    func record(cue index: Int) {
+        if recordingCue != nil { return stopRecording() }
+        guard song != nil, !preview, line.cues.indices.contains(index) else { return }
+        Task {
+            guard await microphoneAllowed() else {
+                problem = t("StemSplitterZ belum boleh memakai mikrofon. Izinkan di Pengaturan Sistem › Privasi & Keamanan › Mikrofon.",
+                            "StemSplitterZ may not use the microphone yet. Allow it in System Settings › Privacy & Security › Microphone.")
+                return
+            }
+            player.pause() // the music must not end up in the take
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("ssz-take-\(UUID().uuidString).wav")
+            let format: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44100,
+                                         AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
+                                         AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+            guard let recorder = try? AVAudioRecorder(url: file, settings: format),
+                  recorder.record(forDuration: AppModel.takeSeconds) else {
+                problem = t("Mikrofon tidak bisa dibuka.", "The microphone couldn't be opened.")
+                return
+            }
+            self.recorder = recorder
+            take = file
+            recordingCue = index
+            problem = nil
+            try? await Task.sleep(nanoseconds: UInt64(AppModel.takeSeconds * 1_000_000_000) + 100_000_000)
+            if self.recorder === recorder { stopRecording() }
+        }
+    }
+
+    func stopRecording() {
+        guard let recorder, let take, let index = recordingCue, let song else { return }
+        recorder.stop()
+        self.recorder = nil
+        self.take = nil
+        recordingCue = nil
+        setVoice(cue: index, path: take.path, song: song.song) {
+            try? FileManager.default.removeItem(at: take)
+        }
+    }
+
+    /// The cue says its name again instead of the recording.
+    func clearVoice(cue index: Int) {
+        guard let song, !preview else { return }
+        setVoice(cue: index, path: "", song: song.song) {}
+    }
+
+    /// Plays the cue's voice once, through the Mac's own output.
+    func hearVoice(cue index: Int) {
+        guard line.cues.indices.contains(index), let file = voices[voiceKey(line.cues[index])] else { return }
+        hearing?.stop()
+        hearing = NSSound(contentsOfFile: file, byReference: true)
+        hearing?.play()
+    }
+
+    private func setVoice(cue index: Int, path: String, song name: String, then: @escaping () -> Void) {
+        Task {
+            do {
+                let new: Line = try await helper.ask("cue_voice", ["song": name, "index": index, "path": path, "key": practice.key])
+                if song?.song == name {
+                    line = new
+                    loadVoices()
+                }
+            } catch let failure as Helper.Failure where failure.code == "empty" {
+                problem = t("Tidak ada suara yang terekam. Coba lagi lebih dekat ke mikrofon.",
+                            "Nothing was heard. Try again closer to the microphone.")
+            } catch {
+                problem = message(error)
+            }
+            then()
+        }
+    }
+
+    private func microphoneAllowed() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
+        default: return false
+        }
+    }
+
+    func tapTempo() {
+        guard !preview else { return }
+        let now = Date()
+        if let last = taps.last, now.timeIntervalSince(last) > 2 { taps = [] }
+        taps.append(now)
+        note = t("Terus ketuk mengikuti lagu (\(taps.count))", "Keep tapping along (\(taps.count))")
+        tapTask?.cancel()
+        tapTask = Task {
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            if Task.isCancelled { return }
+            let list = taps
+            taps = []
+            guard list.count >= 4 else {
+                note = ""
+                return
+            }
+            let gaps = zip(list.dropFirst(), list).map { $0.timeIntervalSince($1) }.sorted()
+            // Tapped along to slowed music, so scale back to the song's own tempo.
+            let tempo = 60 / gaps[gaps.count / 2] * 100 / Double(practice.speed)
+            if (30...300).contains(tempo) { edit("detect_beats", ["bpm": tempo]) }
+        }
+    }
+
+    /// From one cue to the next. Before the first cue counts as a section too.
+    private func section(at time: Double) -> ClosedRange<Double>? {
+        guard let song else { return nil }
+        var edges: [Double] = [0]
+        edges += line.cues.map { max(0, $0.t - AppModel.edge) }
+        edges.append(song.seconds)
+        var index = 0
+        while index < edges.count - 2, edges[index + 1] <= time + 0.001 { index += 1 }
+        return edges[index + 1] - edges[index] > 0.25 ? edges[index]...edges[index + 1] : nil
+    }
+
+    func toggleLoop() {
+        guard !preview else { return }
+        loop = loop == nil ? section(at: player.position) : nil
+        rebuild()
+    }
+
+    func jump(_ index: Int) {
+        guard line.cues.indices.contains(index) else { return }
+        let time = max(0, line.cues[index].t - AppModel.edge)
+        if loop != nil {
+            loop = section(at: time)
+            rebuild()
+        }
+        player.seek(time)
+        reveal(time)
+    }
+
+    private func voiceKey(_ cue: Cue) -> String { cue.voice.map { "take|" + $0 } ?? lang + "|" + cue.name }
+
+    private func loadVoices() {
+        let missing = line.cues.filter { voices[voiceKey($0)] == nil }
+        guard !missing.isEmpty else {
+            rebuild()
+            return
+        }
+        let spoken = lang
+        Task {
+            for cue in missing {
+                if let take = cue.voice, let folder = song?.folder {
+                    voices[voiceKey(cue)] = folder + "/.ssz-voices/" + take
+                } else if let file: String = try? await helper.ask("voice", ["text": cue.name, "lang": spoken]) {
+                    voices[spoken + "|" + cue.name] = file
+                }
+            }
+            rebuild()
+        }
+    }
+
+    // MARK: - Outputs
+
+    func route(of source: Source) -> [Int] { routes[source.code] ?? [1, 2] }
+
+    func isLost(_ source: Source) -> Bool { outputs > 0 && (route(of: source).max() ?? 0) > outputs }
+
+    private func applyRoute(_ source: Source) { player.route(source, to: route(of: source)) }
+
+    func setRoutes(_ new: [String: [Int]]) {
+        routes = new.filter { $0.value != [1, 2] }
+        for source in Source.allCases { applyRoute(source) }
+        saveSettings(["routes": routes])
+    }
+
+    func setRoute(_ source: Source, _ outputs: [Int]) {
+        var new = routes
+        new[source.code] = outputs
+        setRoutes(new)
+    }
+
+    func stageSetup() {
+        if outputs >= 3 {
+            let pair = outputs >= 4 ? [3, 4] : [3]
+            setRoutes(["click": pair, "cue": pair])
+        } else {
+            var new = ["click": [1], "cue": [1]]
+            for stem in Source.stems { new[stem.code] = [2] }
+            setRoutes(new)
+        }
+    }
+
+    func choose(device uid: String) {
+        deviceChoice = uid
+        saveSettings(["device": uid])
+        checkDevices()
+    }
+
+    /// Follows the Mac as devices come and go. Playback carries on where it was; the
+    /// engine keeps click and cues silent if their outputs are gone.
+    private func checkDevices() {
+        seenChanges = Player.deviceChanges
+        devices = Player.devices()
+        let target = devices.first { $0.uid == deviceChoice } ?? devices.first { $0.isDefault } ?? devices.first
+        if let target, let open = openDevice, target.uid == open.uid, target.outputs == open.outputs { return }
+        openDevice = nil
+        if let target, player.open(target.uid) { openDevice = target }
+        outputs = player.outputs
+    }
+
+    var deviceMissing: Bool { !deviceChoice.isEmpty && !devices.contains { $0.uid == deviceChoice } }
+
+    func testOutputs() {
+        player.pause()
+        testTask?.cancel()
+        testTask = Task {
+            for output in 1...max(1, outputs) {
+                note = t("Bunyi di output \(output)", "Sound on output \(output)")
+                player.test(output: output)
+                try? await Task.sleep(nanoseconds: 1_100_000_000)
+                if Task.isCancelled { return }
+            }
+            note = ""
+        }
+    }
+
+    // MARK: - Words
+
+    func name(_ source: Source) -> String {
+        switch source {
+        case .drums: return t("Drum", "Drums")
+        case .bass: return "Bass"
+        case .vocals: return t("Vokal", "Vocals")
+        case .guitar: return t("Gitar", "Guitar")
+        case .piano: return "Piano"
+        case .other: return t("Lainnya", "Other")
+        case .click: return t("Metronom", "Metronome")
+        case .cue: return t("Cue", "Cues")
+        }
+    }
+
+    var stageText: String {
+        switch job?.stage {
+        case "downloading": return t("Mengunduh audio", "Downloading audio") + " \(Int((job?.progress ?? 0) * 100))%"
+        case "reading": return t("Membaca lagu", "Reading the song")
+        case "model": return t("Menyiapkan model", "Preparing the model")
+        case "separating": return t("Memisahkan stem", "Splitting stems") + " \(Int((job?.progress ?? 0) * 100))%"
+        case "saving": return t("Menyimpan stem, ketukan, dan akor", "Saving stems, beats and chords")
+        default: return t("Membuka lagu", "Opening the song")
+        }
+    }
+
+    private func message(_ error: Error) -> String {
+        switch (error as? Helper.Failure)?.code {
+        case "download": return t("URL ini tidak bisa diunduh. Periksa kembali URL-nya.", "This URL couldn't be downloaded. Check the URL and try again.")
+        case "format": return t("Format ini tidak didukung. Pakai WAV, FLAC, MP3, M4A, OGG, atau AIFF.", "This format isn't supported. Use WAV, FLAC, MP3, M4A, OGG or AIFF.")
+        case "too_long": return t("Lagu ini terlalu panjang. Potong dulu, lalu coba lagi.", "This song is too long. Trim it, then try again.")
+        case "too_big": return t("File ini terlalu besar. Coba versi FLAC atau MP3.", "This file is too large. Try a FLAC or MP3 version.")
+        case "empty": return t("File ini tidak berisi audio.", "This file has no audio in it.")
+        case "unreadable": return t("Lagu ini tidak bisa dibaca. File mungkin rusak atau dilindungi DRM.", "This song can't be read. The file may be damaged or DRM-protected.")
+        case "model": return t("Model belum bisa dimuat. Sambungkan internet untuk mengunduhnya, lalu coba lagi.", "The model couldn't be loaded. Connect to the internet to download it, then try again.")
+        case "memory": return t("Memori tidak cukup. Tutup aplikasi lain atau pakai lagu yang lebih pendek.", "Not enough memory. Close other apps or use a shorter song.")
+        case "silent_mix": return t("Semua stem dibisukan. Nyalakan minimal satu stem.", "Every stem is muted. Turn on at least one.")
+        case "not_found": return t("Lagu ini sudah tidak ada di folder hasil.", "This song is no longer in the output folder.")
+        case "practice": return t("Tempo atau nada ini gagal disiapkan. Tutup aplikasi lain, lalu coba lagi.", "This speed or key couldn't be prepared. Close other apps, then try again.")
+        case "helper": return t("Mesin pemisah berhenti. Buka ulang StemSplitterZ.", "The splitting engine stopped. Open StemSplitterZ again.")
+        default: return t("Ada yang gagal. Rinciannya di ~/Library/Logs/StemSplitterZ.log.", "Something failed. Details are in ~/Library/Logs/StemSplitterZ.log.")
+        }
+    }
+}

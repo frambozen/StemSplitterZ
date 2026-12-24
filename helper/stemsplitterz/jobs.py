@@ -1,0 +1,473 @@
+"""One separation at a time, on one long-lived thread that owns the model."""
+import json
+import logging
+import math
+import queue
+import re
+import shutil
+import tempfile
+import threading
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from . import STEMS, audio, beats, chords, engine, paths, progressive, settings, voice
+from .practice import Practice
+
+log = logging.getLogger("stemsplitterz")
+META = ".stemsplitterz.json"
+WAVE_RATE = 50  # detailed waveform peaks per second
+TIMELINE = ".ssz-timeline.json"
+VOICES = ".ssz-voices"  # cue names recorded in the user's own voice
+VOICE_NAME = re.compile(r"^[0-9a-f]{24}\.wav$")
+VOICE_SECONDS = 6  # beats, chords and cues, editable
+
+
+def safe_name(name: str) -> str:
+    name = re.sub(r'[\x00-\x1f/\\:*?"<>|]+', " ", Path(name).stem)
+    return re.sub(r"\s+", " ", name).strip(" .")[:80] or "Song"
+
+
+class Studio:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.jobs = {}
+        self.queue = queue.Queue()
+        self.engine = None
+        self.timeline_lock = threading.Lock()
+        self.practice = Practice(paths.CACHE)
+        shutil.rmtree(paths.PREVIEW, ignore_errors=True)  # left by an earlier run
+        threading.Thread(target=self._work, daemon=True).start()
+
+    # ---- jobs -----------------------------------------------------------
+    def busy(self) -> bool:
+        with self.lock:
+            return any(j["state"] in ("waiting", "working") for j in self.jobs.values())
+
+    def submit(self, source: Path, name: str, keep: bool = False) -> dict:
+        job = {"id": uuid.uuid4().hex, "name": safe_name(name), "state": "waiting",
+               "stage": "waiting", "progress": 0.0, "error": None, "song": None,
+               "preview": None, "_focus": None, "_source": source, "_keep": keep, "_cancel": threading.Event()}
+        with self.lock:
+            self.jobs[job["id"]] = job
+        self.queue.put(job)
+        return self.public(job)
+
+    def submit_url(self, url: str) -> dict:
+        """Download audio from a URL with yt-dlp, then split it."""
+        from . import ytdlp
+        url = ytdlp.validate_url(url)
+        info = ytdlp.probe(url)
+        name = safe_name(info["title"])
+        paths.CACHE.mkdir(parents=True, exist_ok=True)
+        tmpdir = tempfile.mkdtemp(prefix="ssz-dl-", dir=str(paths.CACHE))
+        job = {"id": uuid.uuid4().hex, "name": name, "state": "waiting",
+               "stage": "downloading", "progress": 0.0, "error": None, "song": None,
+               "preview": None, "_focus": None, "_source": None, "_keep": False,
+               "_cancel": threading.Event(), "_url": url, "_tmpdir": tmpdir}
+        with self.lock:
+            self.jobs[job["id"]] = job
+        self.queue.put(job)
+        return self.public(job)
+
+    @staticmethod
+    def public(job: dict) -> dict:
+        return {k: v for k, v in job.items() if not k.startswith("_")}
+
+    def get(self, job_id: str):
+        with self.lock:
+            job = self.jobs.get(job_id)
+            return self.public(job) if job else None
+
+    def focus(self, job_id: str, seconds) -> bool:
+        """The listener moved: split that part next."""
+        with self.lock:
+            job = self.jobs.get(job_id)
+        if not job:
+            return False
+        job["_focus"] = None if seconds is None else max(0.0, float(seconds))
+        return True
+
+    def cancel(self, job_id: str) -> bool:
+        with self.lock:
+            job = self.jobs.get(job_id)
+        if not job:
+            return False
+        job["_cancel"].set()
+        return True
+
+    def _work(self):
+        while True:
+            job = self.queue.get()
+            try:
+                if "_url" in job:
+                    self._download_and_process(job)
+                else:
+                    self._process(job)
+            except engine.Cancelled:
+                job["state"] = "cancelled"
+            except audio.StemError as exc:
+                log.warning("Job failed (%s): %s", exc.code, exc)
+                job.update(state="failed", error=exc.code)
+            except MemoryError:
+                job.update(state="failed", error="memory")
+            except Exception:
+                log.exception("Separation failed")
+                job.update(state="failed",
+                           error="model" if job["stage"] == "model" else "internal")
+            finally:
+                if not job["_keep"] and job.get("_source"):
+                    Path(job["_source"]).unlink(missing_ok=True)
+                tmpdir = job.get("_tmpdir")
+                if tmpdir:
+                    shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def _download_and_process(self, job):
+        """Download audio from a URL, then run the normal split pipeline."""
+        from . import ytdlp
+
+        job.update(state="working", stage="downloading")
+
+        def on_progress(fraction):
+            if job["_cancel"].is_set():
+                raise engine.Cancelled
+            job["progress"] = round(float(fraction) * 0.1, 4)  # download is 0–10%
+
+        audio_path = ytdlp.download(
+            job["_url"], job["_tmpdir"],
+            on_progress=on_progress, cancel=job["_cancel"])
+        job["_source"] = audio_path
+        job["_keep"] = False  # temp file, delete after split
+        self._process(job)
+
+    def _process(self, job):
+        def step(fraction):
+            if job["_cancel"].is_set():
+                raise engine.Cancelled
+            job["progress"] = round(float(fraction), 4)
+
+        step(0)
+        job.update(state="working", stage="reading")
+        mix = audio.load(job["_source"])
+        step(0)
+        if self.engine is None:
+            job["stage"] = "model"
+            self.engine = engine.load()
+        job["stage"] = "separating"
+        # Only the newest preview is kept: the app may still be playing it.
+        shutil.rmtree(paths.PREVIEW, ignore_errors=True)
+        folder = paths.PREVIEW / job["id"]
+        run = progressive.Run(str(folder), mix)
+        level = (float(mix.mean()), float(mix.mean(0).std()) + 1e-8)
+
+        def separate(window, part):
+            def inner(fraction):
+                step(0)  # cancelled?
+                part(fraction)
+            return self.engine.run(window, inner, level)
+
+        def progress(ready, fraction):
+            step(min(fraction, 0.98))
+            if ready is not None:
+                job["preview"] = {"files": run.files, "seconds": mix.shape[1] / audio.RATE,
+                                  "cell": progressive.CELL, "ready": ready,
+                                  "peaks": progressive.peaks(run.views, mix.shape[1])}
+
+        try:
+            run.go(separate, progress, lambda: job["_focus"])
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        step(0.99)
+        job["stage"] = "saving"
+        job["song"] = self._save(job["name"], run.stems(), step)
+        job.update(progress=1.0, state="done")
+
+    def _save(self, name, stems, step) -> str:
+        paths.OUTPUT.mkdir(parents=True, exist_ok=True)
+        folder, n = paths.OUTPUT / name, 2
+        while folder.exists():
+            folder, n = paths.OUTPUT / f"{name} {n}", n + 1
+        work = paths.OUTPUT / f".{uuid.uuid4().hex}.partial"
+        work.mkdir()
+        try:
+            scale = audio.shared_scale(stems)
+            peaks = {}
+            for stem in STEMS:
+                step(0.99)
+                data = stems[stem] * scale
+                audio.write(work / f"{stem}.wav", data)
+                peaks[stem] = audio.peaks(data)
+            step(0.99)
+            try:
+                timeline = {**beats.detect(stems), "cues": []}
+                timeline |= self._find_chords(stems, timeline)
+                (work / TIMELINE).write_text(json.dumps(timeline))
+            except Exception:  # never lose finished stems over the metronome
+                log.exception("Beat or chord detection failed")
+            meta = {"title": folder.name, "frames": int(data.shape[1]), "rate": audio.RATE,
+                    "engine": self.engine.label, "peaks": peaks,
+                    "created": datetime.now().isoformat(timespec="seconds")}
+            (work / META).write_text(json.dumps(meta))
+            work.rename(folder)  # the finished folder appears all at once
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return folder.name
+
+    # ---- finished songs -------------------------------------------------
+    def folder(self, song: str) -> Path:
+        """Resolve a song name from the app; only direct children count."""
+        folder = paths.OUTPUT / song
+        if not song or song != Path(song).name or song.startswith(".") \
+                or not (folder / META).is_file():
+            raise KeyError(song)
+        return folder
+
+    def songs(self) -> list:
+        found = []
+        if paths.OUTPUT.is_dir():
+            for meta in paths.OUTPUT.glob(f"*/{META}"):
+                try:
+                    data = json.loads(meta.read_text())
+                    found.append({"song": meta.parent.name, "created": data["created"],
+                                  "seconds": data["frames"] / data["rate"]})
+                except (ValueError, KeyError, OSError):
+                    continue
+        return sorted(found, key=lambda s: s["created"], reverse=True)[:30]
+
+    def song(self, song: str) -> dict:
+        folder = self.folder(song)
+        return {**json.loads((folder / META).read_text()), "song": song, "folder": str(folder)}
+
+    def cue_voice(self, song: str, index: int, path: str) -> dict:
+        """Gives cue `index` the voice recorded at `path`, or its spoken name again when `path` is empty."""
+        folder = self.folder(song)
+        line = self.timeline(song)
+        cues = [dict(c) for c in line["cues"]]
+        index = int(index)
+        if not 0 <= index < len(cues):
+            raise KeyError(index)  # the cue is gone
+        cue = cues[index]
+        cue.pop("voice", None)
+        if path:
+            try:
+                data, rate = sf.read(path, dtype="float32", always_2d=True)
+            except (OSError, sf.LibsndfileError):
+                raise audio.StemError("unreadable")
+            data = data.mean(1)
+            loud = np.flatnonzero(np.abs(data) > 0.1 * (np.abs(data).max() + 1e-9))
+            if not len(loud) or np.abs(data).max() < 1e-3:
+                raise audio.StemError("empty")
+            # From just before the first sound to just after the last, so it lands on time.
+            start, end = max(0, loud[0] - int(0.02 * rate)), min(len(data), loud[-1] + int(0.08 * rate))
+            data = data[start:end][:VOICE_SECONDS * rate]
+            if rate != audio.RATE:
+                import soxr
+                data = soxr.resample(data, rate, audio.RATE)
+            fade = min(len(data), int(0.01 * audio.RATE))
+            data[len(data) - fade:] *= np.linspace(1, 0, fade)
+            (folder / VOICES).mkdir(exist_ok=True)
+            name = uuid.uuid4().hex[:24] + ".wav"
+            sf.write(str(folder / VOICES / name), 0.8 * data / np.abs(data).max(), audio.RATE, subtype="PCM_16")
+            cue["voice"] = name
+        cues[index] = cue
+        return self.save_timeline(song, {**line, "cues": cues})
+
+    def wave(self, song: str, rate: int = WAVE_RATE) -> dict:
+        """Detailed waveform peaks, `rate` per second, for zooming in."""
+        folder = self.folder(song)
+        peaks = []
+        for stem in STEMS:
+            info = sf.info(str(folder / f"{stem}.wav"))
+            data = sf.read(str(folder / f"{stem}.wav"), dtype="float32", always_2d=True)[0].T
+            peaks.append(audio.peaks(data, max(1, round(info.frames / info.samplerate * rate))))
+        return {"rate": rate, "peaks": peaks}
+
+    # ---- beats and cues -------------------------------------------------
+    def timeline(self, song: str) -> dict:
+        """Saved beats and cues; songs split by older versions get them now."""
+        folder = self.folder(song)
+        with self.timeline_lock:
+            try:
+                found = json.loads((folder / TIMELINE).read_text())
+            except (OSError, ValueError):
+                found = {**beats.detect(self._parts(folder)), "cues": []}
+                self._write_timeline(folder, found)
+            if "chords" not in found:
+                found |= self._find_chords(self._parts(folder), found)
+                self._write_timeline(folder, found)
+            return found
+
+    @staticmethod
+    def _find_chords(stems, line) -> dict:
+        return chords.detect(stems, line["beats"], line["downbeat"], line["per_bar"])
+
+    def redetect_chords(self, song: str) -> dict:
+        found = self.timeline(song)
+        folder = self.folder(song)
+        with self.timeline_lock:
+            found |= self._find_chords(self._parts(folder), found)
+            self._write_timeline(folder, found)
+        return found
+
+    def redetect(self, song: str, bpm, per_bar: int) -> dict:
+        """Find the beats again, optionally near a tapped tempo. Keeps cues and chords."""
+        kept = {k: v for k, v in self.timeline(song).items() if k in ("cues", "chords", "key")}
+        folder = self.folder(song)
+        if bpm is not None:
+            bpm = min(max(float(bpm), 30.0), 300.0)
+        with self.timeline_lock:
+            found = {**beats.detect(self._parts(folder), bpm, min(max(int(per_bar), 2), 7)), **kept}
+            self._write_timeline(folder, found)
+        return found
+
+    def save_timeline(self, song: str, data: dict) -> dict:
+        folder = self.folder(song)
+        meta = json.loads((folder / META).read_text())
+        seconds = meta["frames"] / meta["rate"]
+
+        def moment(value):
+            value = float(value)
+            if not (math.isfinite(value) and 0 <= value <= seconds):
+                raise ValueError("time outside the song")
+            return round(value, 4)
+
+        marks = sorted({moment(b) for b in data["beats"]})
+
+        def recorded(c):
+            name = c.get("voice")
+            return {"voice": name} if isinstance(name, str) and VOICE_NAME.match(name) \
+                and (folder / VOICES / name).is_file() else {}
+
+        cues = sorted(({"t": moment(c["t"]), "name": str(c["name"])[:60], **recorded(c)}
+                       for c in data["cues"]), key=lambda c: c["t"])
+        named = {}
+        for c in data["chords"]:
+            root = None if c["root"] is None else int(c["root"]) % 12
+            if c["kind"] not in chords.QUALITIES:
+                raise ValueError("unknown chord")
+            named[moment(c["t"])] = {"root": root, "kind": c["kind"] if root is not None else ""}
+        key = data["key"]
+        if key is not None:
+            key = {"root": int(key["root"]) % 12, "mode": "minor" if key["mode"] == "minor" else "major"}
+        per_bar = int(data["per_bar"])
+        if len(marks) > 6000 or len(cues) > 200 or len(named) > 6000 or not 2 <= per_bar <= 7:
+            raise ValueError("timeline too large")
+        clean = {"beats": marks, "cues": cues, "per_bar": per_bar,
+                 "downbeat": int(data["downbeat"]) % per_bar, "sure": bool(data["sure"]),
+                 "chords": [{"t": t, **named[t]} for t in sorted(named)], "key": key}
+        with self.timeline_lock:
+            self._write_timeline(folder, clean)
+            # Recordings of cues that are gone.
+            kept = {c["voice"] for c in cues if "voice" in c}
+            for old in (folder / VOICES).glob("*.wav"):
+                if old.name not in kept:
+                    old.unlink(missing_ok=True)
+        return clean
+
+    @staticmethod
+    def _write_timeline(folder, data):
+        part = folder / (TIMELINE + ".part")
+        part.write_text(json.dumps(data))
+        part.replace(folder / TIMELINE)
+
+    @staticmethod
+    def _parts(folder) -> dict:
+        """Mono stems from disk; guitar, piano and other together, to save memory."""
+        parts = {}
+        for stem in STEMS:
+            data = sf.read(str(folder / f"{stem}.wav"), dtype="float32", always_2d=True)[0].mean(1)
+            if stem in ("drums", "bass", "vocals"):
+                parts[stem] = data
+            else:
+                parts["rest"] = parts["rest"] + data if "rest" in parts else data
+        return parts
+
+    def pcm(self, song: str, start: int, count: int, speed: int = 100, key: int = 0) -> bytes:
+        """All six stems, one after another, as interleaved stereo int16."""
+        folder = self.folder(song)
+        count = max(0, min(count, audio.RATE * 10))
+        files = self.practice.files(folder, speed, key)
+        blocks = []
+        for stem in STEMS:
+            with sf.SoundFile(str(files[stem])) as f:
+                f.seek(max(0, min(start, f.frames)))
+                blocks.append(f.read(count, dtype="int16", always_2d=True))
+        return b"".join(b.astype("<i2").tobytes() for b in blocks)
+
+    def export_mix(self, song: str, gains: dict, click: float = 0.0, speed: int = 100, key: int = 0,
+                   cue: float = 0.0, routes: dict | None = None, lang: str = "en") -> str:
+        """Save what is heard now. With outputs assigned, one file channel per output."""
+        folder = self.folder(song)
+        files = self.practice.files(folder, speed, key)
+        gains = {s: min(max(float(gains.get(s, 0)), 0.0), 1.5) for s in STEMS}
+        click, cue = (min(max(float(v), 0.0), 1.5) for v in (click, cue))
+        used = [s for s in STEMS if gains[s] > 0]
+        if not used:
+            raise audio.StemError("silent_mix")
+        line = self.timeline(song) if click or cue else {"beats": [], "cues": []}
+        click = click if line["beats"] else 0
+        cue = cue if line["cues"] else 0
+        routes = settings.clean_routes(routes or {})
+        playing = used + ["click"] * (click > 0) + ["cue"] * (cue > 0)
+        routes = {name: routes.get(name, [1, 2]) for name in playing}
+        channels = max(2, *(n for outputs in routes.values() for n in outputs))
+        length = min(sf.info(str(files[s])).frames for s in used)
+        total = np.zeros((length, channels), np.float32)
+
+        def add(name, sound, start=0):
+            """`sound` is (samples, 2) or (samples,)."""
+            place = total[start:start + len(sound)]
+            sound = sound[:len(place)]
+            outputs = routes[name]
+            if sound.ndim == 1:
+                for n in outputs:
+                    place[:, n - 1] += sound
+            elif len(outputs) == 2:
+                for side, n in enumerate(outputs):
+                    place[:, n - 1] += sound[:, side]
+            else:
+                place[:, outputs[0] - 1] += sound.mean(1)
+
+        for stem in used:
+            data = sf.read(str(files[stem]), dtype="float32", always_2d=True)[0]
+            add(stem, data * gains[stem])
+        pace = speed / 100
+        marks = [b / pace for b in line["beats"]]
+        if click:
+            add("click", click * beats.click_track(marks, line["downbeat"], line["per_bar"], length))
+        if cue:
+            for mark in line["cues"]:
+                own = folder / VOICES / mark["voice"] if mark.get("voice") else None
+                word = cue * (sf.read(str(own), dtype="float32")[0] if own and own.is_file()
+                              else voice.speak(mark["name"], lang))
+                at = beats.announce_at(mark["t"] / pace, marks, line["per_bar"], len(word) / audio.RATE)
+                add("cue", word, int(at * audio.RATE))
+        peak = float(np.abs(total).max())
+        if peak > 0.999:
+            total *= 0.999 / peak
+        missing = [s for s in STEMS if s not in used]
+        if not missing:
+            label = "mix"
+        elif len(missing) <= 2:
+            label = "mix without " + " and ".join(missing)
+        else:
+            label = "mix " + " ".join(used)
+        if click:
+            label += " + click"
+        if cue:
+            label += " + cues"
+        if speed != 100:
+            label += f" {speed}%"
+        if key:
+            label += f" key {key:+d}"
+        if any(outputs != [1, 2] for outputs in routes.values()):
+            label += f" outputs 1-{channels}"
+        target, n = folder / f"{label}.wav", 2
+        while target.exists():
+            target, n = folder / f"{label} {n}.wav", n + 1
+        audio.write(target, total.T)
+        return target.name

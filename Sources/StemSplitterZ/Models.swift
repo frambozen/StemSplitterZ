@@ -1,0 +1,188 @@
+import SwiftUI
+
+/// What the helper sends. Its snake_case names are converted while decoding.
+struct Hello: Decodable {
+    let version: String
+    let maxMinutes: Int
+    let maxMegabytes: Int
+    let extensions: [String]
+    let settings: Settings
+}
+
+struct Settings: Decodable {
+    let lang: String?
+    let routes: [String: [Int]]
+    let device: String
+}
+
+struct SongItem: Decodable, Identifiable {
+    let song: String
+    let seconds: Double
+    var id: String { song }
+}
+
+struct Job: Decodable {
+    let id: String
+    let name: String
+    let state: String
+    let stage: String
+    let progress: Double
+    let error: String?
+    let song: String?
+    let preview: Preview?
+
+    var running: Bool { state == "waiting" || state == "working" }
+}
+
+/// Stems still being split: float WAVs of the full length, filled in cell by cell.
+struct Preview: Decodable {
+    let files: [String]
+    let seconds: Double
+    let cell: Double
+    let ready: [Bool]
+    let peaks: [[Double]]
+}
+
+struct Song: Decodable {
+    var song: String
+    let folder: String
+    let seconds: Double
+    var peaks: [[Double]]
+}
+
+/// Detailed waveform peaks, `rate` per second, for zooming in.
+struct Wave: Decodable {
+    let rate: Double
+    let peaks: [[Double]]
+}
+
+/// The part of the song the tracks show.
+struct TimeWindow: Equatable {
+    var start: Double
+    var span: Double
+    var end: Double { start + span }
+
+    func x(_ time: Double, _ width: Double) -> Double { (time - start) / span * width }
+    func time(_ x: Double, _ width: Double) -> Double { start + x / max(width, 1) * span }
+}
+
+/// A grid line: where it falls on screen, and its bar number when it starts a bar.
+struct GridMark {
+    let x: Double
+    let bar: Int?
+}
+
+/// The beats inside `window`, thinned out so lines stay at least `spacing` points apart.
+func gridMarks(_ line: Line, _ window: TimeWindow, width: Double, spacing: Double) -> [GridMark] {
+    let beats = line.beats
+    guard beats.count > 1, width > 0 else { return [] }
+    let beat = (beats[beats.count - 1] - beats[0]) / Double(beats.count - 1) / window.span * width
+    var every = 1 // bars
+    while beat * Double(line.perBar * every) < spacing && every < 1024 { every *= 2 }
+    var marks: [GridMark] = []
+    let first = max(0, lowerBound(beats, window.start) - 1)
+    let last = min(beats.count, lowerBound(beats, window.end) + 1)
+    for index in first..<max(first, last) {
+        let step = index - line.downbeat
+        let x = window.x(beats[index], width)
+        if step.isMultiple(of: line.perBar) {
+            let bar = step / line.perBar
+            if bar.isMultiple(of: every) { marks.append(GridMark(x: x, bar: bar + 1)) }
+        } else if beat >= spacing {
+            marks.append(GridMark(x: x, bar: nil))
+        }
+    }
+    return marks
+}
+
+struct Cue: Decodable {
+    let t: Double
+    let name: String
+    /// A take recorded for this cue, in the song folder's .ssz-voices; the spoken name when nil.
+    let voice: String?
+}
+
+struct Chord: Decodable {
+    let t: Double
+    let root: Int?
+    let kind: String
+    let name: String
+    let frets: [Int]
+}
+
+struct Cell: Decodable {
+    let name: String
+    let fresh: Bool
+}
+
+/// Beats, chords and cues, as the helper prepared them for display.
+struct Line: Decodable {
+    var beats: [Double] = []
+    var downbeat = 0
+    var perBar = 4
+    var sure = true
+    var bpm = 0.0
+    var cues: [Cue] = []
+    var chords: [Chord] = []
+    var cells: [Cell] = []
+    var letters: [String] = []
+    var keyLetter = ""
+    var keyMode = ""
+}
+
+struct PracticeReply: Decodable {
+    let state: String
+    let progress: Double
+    let files: [String]
+}
+
+struct Practice: Equatable {
+    var speed = 100
+    var key = 0
+}
+
+struct Device: Identifiable, Equatable {
+    let uid: String
+    let name: String
+    let outputs: Int
+    let isDefault: Bool
+    var id: String { uid }
+}
+
+/// The eight things that can be sent to an output. The order matches engine.c.
+enum Source: Int, CaseIterable, Identifiable {
+    case drums, bass, vocals, guitar, piano, other, click, cue
+
+    static let stems: [Source] = [.drums, .bass, .vocals, .guitar, .piano, .other]
+    var id: Int { rawValue }
+    var code: String { String(describing: self) }
+    var isStem: Bool { rawValue < 6 }
+
+    var color: Color {
+        switch self {
+        case .drums: return Color(red: 0.86, green: 0.29, blue: 0.20)
+        case .bass: return Color(red: 0.25, green: 0.45, blue: 0.85)
+        case .vocals: return Color(red: 0.82, green: 0.25, blue: 0.54)
+        case .guitar: return Color(red: 0.76, green: 0.51, blue: 0.06)
+        case .piano: return Color(red: 0.12, green: 0.59, blue: 0.49)
+        case .other: return Color(red: 0.51, green: 0.42, blue: 0.75)
+        case .click, .cue: return Color.primary
+        }
+    }
+}
+
+func clockText(_ seconds: Double) -> String {
+    let whole = Int(max(0, seconds))
+    return String(format: "%d:%02d", whole / 60, whole % 60)
+}
+
+/// The first index whose value is not below `x`.
+func lowerBound(_ list: [Double], _ x: Double) -> Int {
+    var low = 0
+    var high = list.count
+    while low < high {
+        let middle = (low + high) / 2
+        if list[middle] < x { low = middle + 1 } else { high = middle }
+    }
+    return low
+}

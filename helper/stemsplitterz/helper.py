@@ -1,0 +1,152 @@
+"""The app's hidden helper: one JSON request per line in, one reply per line out.
+
+There is no network server. The app starts this process and owns both pipes;
+when the app goes away its pipe closes, and the helper stops too.
+"""
+import json
+import logging
+import os
+import threading
+from pathlib import Path
+
+from . import __version__, STEMS, audio, paths, settings, timeline, voice
+from .jobs import Studio
+from .practice import Practice
+
+log = logging.getLogger("stemsplitterz")
+
+
+class Helper:
+    def __init__(self):
+        self.studio = Studio()
+        self.editing = threading.Lock()
+
+    def hello(self):
+        return {"version": __version__, "output": str(paths.OUTPUT), "max_minutes": audio.MAX_SECONDS // 60,
+                "max_megabytes": audio.MAX_BYTES >> 20, "extensions": sorted(e[1:] for e in audio.EXTENSIONS),
+                "settings": settings.load()}
+
+    def songs(self):
+        return self.studio.songs()
+
+    def save_settings(self, change):
+        return settings.save(change)
+
+    # ---- splitting
+    def split(self, path):
+        source = Path(path)
+        if source.suffix.lower() not in audio.EXTENSIONS:
+            raise audio.StemError("format")
+        if not source.is_file():
+            raise audio.StemError("unreadable")
+        if source.stat().st_size > audio.MAX_BYTES:
+            raise audio.StemError("too_big")
+        return self.studio.submit(source, source.name, keep=True)
+
+    def split_url(self, url):
+        return self.studio.submit_url(url)
+
+    def job(self, id):
+        job = self.studio.get(id)
+        if job is None:
+            raise KeyError(id)
+        return job
+
+    def focus(self, id, seconds):
+        return self.studio.focus(id, seconds)
+
+    def cancel(self, id):
+        return self.studio.cancel(id)
+
+    # ---- one song
+    def song(self, song):
+        data = self.studio.song(song)
+        return {"song": song, "folder": data["folder"], "seconds": data["frames"] / data["rate"],
+                "peaks": [data["peaks"][s] for s in STEMS]}
+
+    def cue_voice(self, song, index, path, key=0):
+        with self.editing:
+            return timeline.view(self.studio.cue_voice(song, index, path), key)
+
+    def wave(self, song):
+        return self.studio.wave(song)
+
+    def view(self, song, key=0):
+        return timeline.view(self.studio.timeline(song), key)
+
+    def edit(self, song, action, key=0, at=0.0, **given):
+        with self.editing:  # quick clicks arrive on separate threads
+            if action == "detect_beats":
+                line = self.studio.timeline(song)
+                line = self.studio.redetect(song, given.get("bpm"), line["per_bar"])
+            elif action == "detect_chords":
+                line = self.studio.redetect_chords(song)
+            else:
+                given = {**given, "key": key} if action == "set_chord" else given
+                line = self.studio.save_timeline(song, timeline.edit(self.studio.timeline(song), action, at, **given))
+            return timeline.view(line, key)
+
+    def practice(self, song, speed, key):
+        """Files for this speed and key, rendering them first if needed."""
+        speed, key = Practice.check(speed, key)
+        folder = self.studio.folder(song)
+        state = self.studio.practice.status(folder, speed, key)
+        files = self.studio.practice.files(folder, speed, key) if state["state"] == "ready" else {}
+        return {"state": state["state"], "progress": state["progress"], "files": [str(files[s]) for s in STEMS if files]}
+
+    def voice(self, text, lang):
+        return str(voice.file(text, lang))
+
+    def save_mix(self, song, gains, click, cue, speed, key, routes, lang):
+        speed, key = Practice.check(speed, key)
+        return self.studio.export_mix(song, dict(zip(STEMS, gains)), click, speed, key, cue, routes, lang)
+
+
+METHODS = {m for m in vars(Helper) if not m.startswith("_")}
+
+
+def answer(helper, request):
+    try:
+        if request["method"] not in METHODS:
+            raise ValueError("unknown method")
+        return {"id": request["id"], "result": getattr(helper, request["method"])(**request.get("params", {}))}
+    except audio.StemError as exc:
+        log.warning("%s failed (%s): %s", request.get("method"), exc.code, exc)
+        code = exc.code
+    except KeyError:
+        code = "not_found"
+    except (ValueError, TypeError) as exc:
+        log.warning("Bad request %s: %s", request.get("method"), exc)
+        code = "bad_request"
+    except Exception:
+        log.exception("Request failed: %s", request.get("method"))
+        code = "internal"
+    return {"id": request["id"], "error": code}
+
+
+def run():
+    # Replies own the real output; anything a library prints goes to the log.
+    replies = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    os.dup2(2, 1)
+    lock, helper = threading.Lock(), Helper()
+
+    def serve(request):
+        reply = json.dumps(answer(helper, request), ensure_ascii=False)
+        try:
+            with lock:
+                replies.write(reply + "\n")
+                replies.flush()
+        except (BrokenPipeError, ValueError):
+            pass
+
+    try:
+        for text in open(0, encoding="utf-8", closefd=False):
+            try:
+                request = json.loads(text)
+                request["id"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            threading.Thread(target=serve, args=(request,), daemon=True).start()
+    finally:
+        helper.studio.practice.close()
+        os._exit(0)  # do not wait for a split nobody will see

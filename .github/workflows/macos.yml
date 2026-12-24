@@ -1,0 +1,26 @@
+name: macOS
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  build-and-separate:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Compile the app first, so its errors show quickly
+        run: swift build -c release
+      - run: bash install.sh
+      - name: Engine and helper tests
+        run: |
+          PY="$HOME/Library/Application Support/StemSplitterZ/venv/bin/python"
+          "$PY" -m pip install -q pytest
+          "$PY" -m pytest -q
+      - name: Separate with the real model
+        run: cd helper && "$HOME/Library/Application Support/StemSplitterZ/venv/bin/python" -m stemsplitterz selftest
+      - name: App starts and its helper answers
+        run: |
+          open "$HOME/Applications/StemSplitterZ.app"
+          sleep 15
+          cat "$HOME/Library/Logs/StemSplitterZ.log" || true
+          pgrep -f "MacOS/StemSplitterZ" && pgrep -f "StemSplitterZ helper"

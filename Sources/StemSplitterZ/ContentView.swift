@@ -1,0 +1,194 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var dropping = false
+
+    var body: some View {
+        Group {
+            switch model.screen {
+            case .starting: ProgressView()
+            case .setup: SetupView()
+            case .start: StartView(dropping: dropping)
+            case .splitting: SplittingView()
+            case .mixer: MixerView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
+            guard let provider = providers.first else { return false }
+            let model = self.model
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in model.split(url) }
+            }
+            return true
+        }
+    }
+}
+
+struct SetupView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(model.t("Mesin pemisah belum siap", "The splitting engine isn't ready")).font(.largeTitle.weight(.semibold))
+            if let problem = model.problem { Text(problem) }
+            Text(model.t("Jalankan perintah ini di folder proyek StemSplitterZ, lalu buka lagi aplikasinya:",
+                         "Run this in the StemSplitterZ project folder, then open the app again:"))
+            Text("bash install.sh").font(.body.monospaced()).textSelection(.enabled)
+        }
+        .padding(40)
+        .frame(maxWidth: 640, alignment: .leading)
+    }
+}
+
+struct StartView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var urlText = ""
+    let dropping: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text(model.t("StemSplitterZkan lagu menjadi enam stem", "Split a song into six stems"))
+                    .font(.largeTitle.weight(.semibold))
+                Button { chooseSong(model) } label: { target }
+                    .buttonStyle(.plain)
+                urlInput
+                if let problem = model.problem { Warning(problem) }
+                if !model.songs.isEmpty { library }
+            }
+            .padding(32)
+            .frame(maxWidth: 1080)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var urlInput: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(model.t("Atau tempel URL YouTube", "Or paste a YouTube URL"))
+                .font(.headline)
+            HStack(spacing: 10) {
+                TextField(model.t("Tempel URL di sini…", "Paste URL here…"), text: $urlText)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { model.splitURL(urlText); urlText = "" }
+                Button(model.t("Unduh & StemSplitterZ", "Download & Split")) {
+                    model.splitURL(urlText)
+                    urlText = ""
+                }
+                .disabled(urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Text(model.t("Mendukung YouTube dan situs lain yang didukung yt-dlp. Maksimal 10 menit.",
+                         "Supports YouTube and other sites supported by yt-dlp. Up to 10 minutes."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var target: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            InkView().frame(height: 230)
+            Divider()
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(model.t("Pilih lagu atau seret ke sini", "Choose a song or drop it here")).font(.title3.weight(.semibold))
+                Text(limits).foregroundStyle(.secondary)
+            }
+            .padding(16)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(Rectangle().stroke(dropping ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: dropping ? 3 : 1))
+        .contentShape(Rectangle())
+    }
+
+    private var limits: String {
+        let minutes = model.hello?.maxMinutes ?? 10
+        let size = model.hello?.maxMegabytes ?? 200
+        return model.t("WAV, FLAC, MP3, M4A, OGG, atau AIFF. Maksimal \(minutes) menit dan \(size) MB.",
+                       "WAV, FLAC, MP3, M4A, OGG or AIFF. Up to \(minutes) minutes and \(size) MB.")
+    }
+
+    private var library: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(model.t("Lagu yang sudah diStemSplitterZ", "Songs you have split")).font(.headline).padding(.bottom, 6)
+            ForEach(model.songs) { item in
+                Divider()
+                Button { model.open(item.song) } label: {
+                    HStack {
+                        Text(item.song)
+                        Spacer()
+                        Text(clockText(item.seconds)).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.busy)
+            }
+        }
+    }
+}
+
+struct SplittingView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(model.jobName).font(.largeTitle.weight(.semibold)).lineLimit(2)
+            Text(model.stageText).font(.title3).monospacedDigit()
+            if model.job?.stage == "separating" || model.job?.stage == "downloading" {
+                ProgressView(value: model.job?.progress ?? 0)
+            } else {
+                ProgressView().progressViewStyle(.linear)
+            }
+            Button(model.t("Batalkan", "Cancel")) { model.cancelSplit() }.disabled(model.job == nil)
+        }
+        .padding(40)
+        .frame(maxWidth: 720)
+    }
+}
+
+struct Warning: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.red.opacity(0.14))
+    }
+}
+
+/// Six inks printed over each other: the song before it is split.
+struct InkView: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { context, size in
+            context.blendMode = scheme == .dark ? .plusLighter : .multiply
+            for (index, stem) in Source.stems.enumerated() {
+                var bars = Path()
+                let k = Double(index)
+                for x in stride(from: 0.0, to: Double(size.width), by: 5) {
+                    let height = InkView.height(x / Double(size.width), k) * Double(size.height) * 0.46
+                    let half = max(1, height)
+                    bars.addRect(CGRect(x: x, y: Double(size.height) / 2 - half, width: 3.2, height: half * 2))
+                }
+                context.fill(bars, with: .color(stem.color.opacity(scheme == .dark ? 0.45 : 0.6)))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private static func height(_ place: Double, _ k: Double) -> Double {
+        let p = place * 2 * Double.pi
+        let slow = abs(sin(p * (1.3 + k * 0.7) + k * 2.1) * sin(p * (0.5 + k * 0.23) + k))
+        let fast = 0.55 + 0.45 * sin(p * (17 + k * 9) + k)
+        return slow * fast * sin(place * Double.pi).squareRoot()
+    }
+}

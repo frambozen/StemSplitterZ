@@ -1,0 +1,21 @@
+"""Where StemSplitterZ keeps things. Every location can be overridden for tests."""
+import os
+from pathlib import Path
+
+SUPPORT = Path(os.environ.get("SSZ_SUPPORT", "~/Library/Application Support/StemSplitterZ")).expanduser()
+OUTPUT = Path(os.environ.get("SSZ_OUTPUT", "~/Music/StemSplitterZ")).expanduser()
+MODELS = SUPPORT / "models"
+READY = MODELS / ".ready"
+CACHE = SUPPORT / "cache"
+PREVIEW = SUPPORT / "preview"  # stems still being split
+
+
+def prepare_environment() -> None:
+    """Keep model files in our own folder. Must run before an engine is imported."""
+    MODELS.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("DEMUCS_MLX_CACHE_DIR", str(MODELS / "mlx"))
+    os.environ.setdefault("HF_HOME", str(MODELS / "hf"))
+    os.environ.setdefault("TORCH_HOME", str(MODELS / "torch"))
+    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+    if READY.exists():  # model already on disk: never touch the network again
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
