@@ -200,7 +200,7 @@ class Studio:
             raise
         step(0.99)
         job["stage"] = "saving"
-        job["song"] = self._save(job["name"], run.stems(), step)
+        job["song"] = self._save(job["name"], run.stems(), step, job.get("_url"))
         # The kick job starts before the song is called done, so whoever asks right after
         # "done" finds it already working; it runs in the background, the song is ready without it.
         chosen = settings.load()
@@ -213,7 +213,7 @@ class Studio:
                     pass  # a silent drum or guitar stem: nothing to split
         job.update(progress=1.0, state="done")
 
-    def _save(self, name, stems, step) -> str:
+    def _save(self, name, stems, step, url=None) -> str:
         paths.OUTPUT.mkdir(parents=True, exist_ok=True)
         folder, n = paths.OUTPUT / name, 2
         while folder.exists():
@@ -238,6 +238,8 @@ class Studio:
             meta = {"title": folder.name, "frames": int(data.shape[1]), "rate": audio.RATE,
                     "engine": self.engine.label, "peaks": peaks,
                     "created": datetime.now().isoformat(timespec="seconds")}
+            if url:
+                meta["url"] = url  # where the song came from, shown under its title
             (work / META).write_text(json.dumps(meta))
             work.rename(folder)  # the finished folder appears all at once
         finally:

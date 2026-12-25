@@ -736,3 +736,15 @@ def test_tone_clip_export(app, tmp_path):
     assert ask(path=str(tmp_path / "missing" / "x.wav")) == {"error": "bad_request"}
     assert ask(stem="kick") == {"error": "not_found"}  # no kick of its own
     assert ask(stem="../../x") == {"error": "not_found"}
+
+
+def test_song_remembers_the_url_it_came_from(app, tmp_path):
+    drum_loop(tmp_path / "Local.wav", seconds=4)
+    assert app.split(tmp_path / "Local.wav")["state"] == "done"
+    assert app.ask("song", song="Local")["url"] is None  # a file of your own: no page
+    from stemsplitterz.jobs import Studio
+    studio = Studio.__new__(Studio)
+    studio.engine = type("Engine", (), {"label": "test"})()
+    mono = np.zeros((2, RATE * 3), np.float32)
+    name = studio._save("From The Web", {s: mono for s in STEMS}, lambda f: None, "https://www.youtube.com/watch?v=abc")
+    assert app.ask("song", song=name)["url"] == "https://www.youtube.com/watch?v=abc"

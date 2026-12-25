@@ -36,7 +36,16 @@ struct MixerView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(model.song?.song ?? "").font(.largeTitle.weight(.semibold)).lineLimit(2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.song?.song ?? "").font(.largeTitle.weight(.semibold)).lineLimit(2)
+                        if let page = model.song?.url, let link = URL(string: page) {
+                            Link(page, destination: link) // where the song came from; opens in the browser
+                                .font(.callout)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(page)
+                        }
+                    }
                     Spacer()
                     if model.preview {
                         Button(model.t("Batalkan", "Cancel")) { model.cancelSplit() }

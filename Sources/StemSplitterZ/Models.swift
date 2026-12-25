@@ -63,6 +63,8 @@ struct Song: Decodable {
     var kick: Bool = false
     /// The lead has been split off the guitar, which is now the rhythm.
     var lead: Bool = false
+    /// The page the song was downloaded from, when it came from a URL.
+    var url: String? = nil
     /// How the guitar stem split into lead and rhythm, once it has been.
     var guitarSplit: GuitarSplit? = nil
 }
