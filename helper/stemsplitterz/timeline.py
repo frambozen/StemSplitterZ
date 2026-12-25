@@ -63,7 +63,16 @@ def edit(line, action, at=0.0, **given):
         both = [x for a, b in zip(beats, beats[1:]) for x in (a, round((a + b) / 2, 4))] + beats[-1:]
         return {**line, "beats": both, "downbeat": line["downbeat"] * 2 % line["per_bar"]}
     if action == "beat_one" and beats:
-        return {**line, "downbeat": min(nearest_beat(beats, at + EDGE), len(beats) - 1) % line["per_bar"]}
+        # Beat 1 lands exactly here: the nearest beat becomes 1, and the whole grid moves by
+        # however far that beat is from here. Otherwise a spot a few milliseconds from the
+        # current beat 1 would pick that same beat again, and nothing would change.
+        i = min(nearest_beat(beats, at + EDGE), len(beats) - 1)
+        shift = at + EDGE - beats[i]
+        if abs(shift) < 0.002:
+            return {**line, "downbeat": i % line["per_bar"]}
+        moved = [round(b + shift, 4) for b in beats]
+        gone = sum(b < 0 for b in moved)  # past the start of the song
+        return {**line, "beats": moved[gone:], "downbeat": (i - gone) % line["per_bar"]}
     if action == "meter":
         n = min(max(int(given["per_bar"]), 2), 7)
         return {**line, "per_bar": n, "downbeat": line["downbeat"] % n}

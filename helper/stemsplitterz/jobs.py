@@ -343,7 +343,8 @@ class Studio:
                 raise ValueError("time outside the song")
             return round(value, 4)
 
-        marks = sorted({moment(b) for b in data["beats"]})
+        # A grid moved by "This is beat 1" may reach past the end: those beats are simply dropped.
+        marks = sorted({moment(b) for b in data["beats"] if float(b) <= seconds})
 
         def recorded(c):
             name = c.get("voice")

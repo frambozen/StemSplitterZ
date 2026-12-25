@@ -214,6 +214,13 @@ def test_beats_cues_and_outputs(app, tmp_path):
     assert abs(edit("double")["bpm"] - 240) < 2 and edit("half")["beats"] == line["beats"]
     one = edit("beat_one", at=truth[5] - 0.02)
     assert abs(one["beats"][one["downbeat"]] - truth[5]) % 2 < 0.02 or abs(one["beats"][one["downbeat"]] - truth[1]) < 0.02
+    # Very close to the current beat 1: the grid moves so beat 1 is exactly there, keeping its tempo.
+    first = one["beats"][one["downbeat"]]
+    nudged = edit("beat_one", at=first - 0.03 - 0.01)  # the app sends the playhead; edits add EDGE
+    assert abs(nudged["beats"][nudged["downbeat"]] - (first - 0.03)) < 0.001
+    assert nudged["bpm"] == one["bpm"] and len(nudged["beats"]) >= len(one["beats"]) - 1
+    back = edit("beat_one", at=first - 0.01)
+    assert abs(back["beats"][back["downbeat"]] - first) < 0.001
     assert edit("meter", per_bar=3)["per_bar"] == 3
     edit("meter", per_bar=4)
 
@@ -469,3 +476,60 @@ def test_choosing_the_splitting_model(app, tmp_path):
     assert app.split(tmp_path / "Quality.wav")["state"] == "done"
     app.ask("save_settings", change={"model": "htdemucs_6s"})
     assert app.ask("hello")["settings"]["model"] == "htdemucs_6s"
+
+
+def test_click_keeps_the_drums_beat_through_a_bass_intro():
+    """Even eighths in a bass line fit the beat and the half beat alike. Leaning on the "and",
+    then going quiet before the drums come in, used to slide the intro's click half a beat."""
+    from stemsplitterz import beats
+    rate, beat, seconds = RATE, 60 / 134, 70
+    t = np.arange(int(0.25 * rate)) / rate
+    note = np.sin(2 * np.pi * 82 * t) * np.exp(-t * 8) * np.minimum(1, (0.25 - t) / 0.08) * 0.4
+    s = np.arange(int(0.12 * rate)) / rate
+    kick = np.sin(2 * np.pi * 55 * s) * np.exp(-s * 30)
+    snare = np.random.default_rng(0).normal(size=len(s)) * np.exp(-s * 40) * 0.5
+    drums, bass = np.zeros(seconds * rate), np.zeros(seconds * rate)
+
+    def put(x, at, sound):
+        k = int(at * rate)
+        x[k:k + len(sound)] += sound[:len(x) - k]
+
+    truth = np.arange(0.5, seconds - 0.5, beat)
+    for i, b in enumerate(truth):
+        quiet = 0.15 if 18 <= b < 30 else 1
+        lean = 1.15 if b < 18 else 1
+        put(bass, b, note * quiet)
+        put(bass, b + beat / 2, note * quiet * lean)
+        if b >= 45:
+            put(drums, b, kick if i % 2 == 0 else snare)
+    found = np.array(beats.detect({"drums": drums, "bass": bass, "other": np.zeros_like(bass)})["beats"])
+    error = [min(abs(found - b)) for b in truth[2:-2]]
+    assert max(error) < 0.02  # not 0.22, half a beat
+
+
+def test_click_follows_the_kick_not_open_hi_hats():
+    """Synthwave and disco put a loud open hi-hat on every "and". When the hats come in after a
+    kick-only intro, the click used to move onto them, half a beat off, for the rest of the song."""
+    from stemsplitterz import beats
+    rate, beat, seconds = RATE, 60 / 114, 75
+    rng = np.random.default_rng(5)
+    s = np.arange(int(0.15 * rate)) / rate
+    kick = np.sin(2 * np.pi * 50 * s * (1 + 2 * np.exp(-s * 40))) * np.exp(-s * 18)
+    hat = rng.normal(size=len(s)) * np.exp(-s * 12) * 0.9  # open: long and bright
+    bass_note = np.sin(2 * np.pi * 55 * s) * np.exp(-s * 6) * 0.3
+    drums, bass = np.zeros(seconds * rate), np.zeros(seconds * rate)
+
+    def put(x, at, sound):
+        k = int(at * rate)
+        x[k:k + len(sound)] += sound[:len(x) - k]
+
+    truth = np.arange(0.5, seconds - 0.5, beat)
+    for b in truth:  # a kick-only intro, then open hats on the "and" and even bass eighths
+        put(drums, b, kick)
+        if b >= 30:
+            put(drums, b + beat / 2, hat)
+            put(bass, b, bass_note)
+            put(bass, b + beat / 2, bass_note)
+    found = np.array(beats.detect({"drums": drums, "bass": bass, "other": np.zeros_like(bass)})["beats"])
+    error = np.array([min(abs(found - b)) for b in truth[2:-2]])
+    assert error.max() < 0.03, f"{(error > 0.03).mean():.0%} of clicks off the kick"
