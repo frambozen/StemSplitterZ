@@ -1,10 +1,10 @@
 """Choices that belong to this Mac, not to one song: language, audio device, outputs, splitting model."""
 import json
 
-from . import STEMS, engine, paths
+from . import ALL_STEMS, engine, paths
 
 FILE = paths.SUPPORT / "settings.json"
-SOURCES = (*STEMS, "click", "cue")
+SOURCES = (*ALL_STEMS, "click", "cue")
 MOST = 32
 
 
@@ -25,9 +25,10 @@ def load() -> dict:
         data = json.loads(FILE.read_text())
         model = data.get("model")
         return {"lang": data.get("lang"), "routes": clean_routes(data.get("routes", {})),
-                "device": str(data.get("device") or ""), "model": model if model in engine.MODELS else engine.MODEL}
+                "device": str(data.get("device") or ""), "model": model if model in engine.MODELS else engine.MODEL,
+                "kick": data.get("kick") is True}
     except (OSError, ValueError, TypeError, AttributeError):
-        return {"lang": None, "routes": {}, "device": "", "model": engine.MODEL}
+        return {"lang": None, "routes": {}, "device": "", "model": engine.MODEL, "kick": False}
 
 
 def save(change: dict) -> dict:
@@ -38,6 +39,8 @@ def save(change: dict) -> dict:
         data["routes"] = clean_routes(change["routes"])
     if "device" in change:
         data["device"] = str(change["device"])[:256]
+    if "kick" in change:  # split the kick off the drums after each song
+        data["kick"] = change["kick"] is True
     if "model" in change:
         if change["model"] not in engine.MODELS:
             raise ValueError("unknown model")

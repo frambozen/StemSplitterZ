@@ -59,6 +59,7 @@ struct StartView: View {
                     .buttonStyle(.plain)
                 urlInput
                 if let best = model.highQuality { modelPicker(best) }
+                if let drumsep = model.kickModel { kickChoice(drumsep) }
                 if let problem = model.problem { Warning(problem) }
                 if !model.songs.isEmpty { library }
             }
@@ -106,6 +107,19 @@ struct StartView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func kickChoice(_ drumsep: ModelOption) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(model.t("Pisahkan kick dari drum (7 stem)", "Separate the kick from the drums (7 stems)"),
+                   isOn: Binding(get: { model.kickOn }, set: { model.choose(kick: $0) }))
+            Text(model.t("Setelah lagu selesai dipisahkan, kick dipisahkan dari drum dalam sekitar satu menit, tanpa menghentikan lagu.",
+                         "After a song is split, the kick is split off the drums in about a minute, without stopping the song.")
+                 + (drumsep.ready ? "" : model.t(" Unduhan 437 MB saat pertama kali.", " Downloads 437 MB the first time."))
+                 + model.t(" Lisensi DrumSep tidak diketahui, jadi pakai untuk keperluan pribadi saja.",
+                           " DrumSep's licence is unknown, so keep it to personal use."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -200,7 +214,7 @@ struct InkView: View {
     var body: some View {
         Canvas { context, size in
             context.blendMode = scheme == .dark ? .plusLighter : .multiply
-            for (index, stem) in Source.stems.enumerated() {
+            for (index, stem) in Source.stems.filter({ $0 != .kick }).enumerated() {
                 var bars = Path()
                 let k = Double(index)
                 for x in stride(from: 0.0, to: Double(size.width), by: 5) {

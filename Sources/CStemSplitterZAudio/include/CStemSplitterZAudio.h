@@ -8,7 +8,9 @@
 #define CSTEMSPLITTERZAUDIO_H
 #include <stdint.h>
 
-enum { SSZ_STEMS = 6, SSZ_CLICK = 6, SSZ_CUE = 7, SSZ_SOURCES = 8, SSZ_MAX_OUTPUTS = 32 };
+/* Stems 0-5 are drums, bass, vocals, guitar, piano, other; 6 is the kick, split from the
+   drums after a song is finished (silent when a song has none). */
+enum { SSZ_STEMS = 7, SSZ_CLICK = 7, SSZ_CUE = 8, SSZ_SOURCES = 9, SSZ_MAX_OUTPUTS = 32 };
 
 typedef struct ssz_engine ssz_engine;
 typedef struct ssz_song ssz_song;

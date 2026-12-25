@@ -14,13 +14,14 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from . import STEMS, audio, beats, chords, engine, paths, progressive, settings, voice
+from . import ALL_STEMS, STEMS, audio, beats, chords, drums, engine, guitar, paths, progressive, settings, voice
 from .practice import Practice
 
 log = logging.getLogger("stemsplitterz")
 META = ".stemsplitterz.json"
 WAVE_RATE = 50  # detailed waveform peaks per second
 TIMELINE = ".ssz-timeline.json"
+GUITAR = ".ssz-guitar.json"  # how the guitar stem split into lead and rhythm
 VOICES = ".ssz-voices"  # cue names recorded in the user's own voice
 VOICE_NAME = re.compile(r"^[0-9a-f]{24}\.wav$")
 VOICE_SECONDS = 6  # beats, chords and cues, editable
@@ -37,6 +38,11 @@ class Studio:
         self.jobs = {}
         self.queue = queue.Queue()
         self.engine, self.engine_model = None, None
+        self.gpu = threading.Lock()  # one model on the GPU at a time: a song split, or a guitar split
+        self.lead_model = None
+        self.guitar_jobs = {}  # song: {"state", "stage", "progress", "error", "result"}
+        self.kick_model = None
+        self.kick_jobs = {}  # song: {"state", "stage", "progress", "error"}
         self.timeline_lock = threading.Lock()
         self.practice = Practice(paths.CACHE)
         shutil.rmtree(paths.PREVIEW, ignore_errors=True)  # left by an earlier run
@@ -175,7 +181,8 @@ class Studio:
             def inner(fraction):
                 step(0)  # cancelled?
                 part(fraction)
-            return self.engine.run(window, inner, level)
+            with self.gpu:
+                return self.engine.run(window, inner, level)
 
         def progress(ready, fraction):
             step(min(fraction, 0.98))
@@ -192,6 +199,13 @@ class Studio:
         step(0.99)
         job["stage"] = "saving"
         job["song"] = self._save(job["name"], run.stems(), step)
+        # The kick job starts before the song is called done, so whoever asks right after
+        # "done" finds it already working; it runs in the background, the song is ready without it.
+        if settings.load()["kick"] and self.kick_possible():
+            try:
+                self.split_kick(job["song"])
+            except audio.StemError:
+                pass  # silent drums: nothing to split
         job.update(progress=1.0, state="done")
 
     def _save(self, name, stems, step) -> str:
@@ -250,6 +264,129 @@ class Studio:
         folder = self.folder(song)
         return {**json.loads((folder / META).read_text()), "song": song, "folder": str(folder)}
 
+    def guitar_split(self, song: str):
+        """The report of an earlier lead/rhythm split, or None."""
+        folder = self.folder(song)
+        try:
+            if all((folder / f"{p}.wav").is_file() for p in ("guitar-lead", "guitar-rhythm")):
+                return json.loads((folder / GUITAR).read_text())
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def split_guitar(self, song: str, by: str = "stereo") -> dict:
+        """Starts splitting the guitar stem into lead and rhythm, by "stereo" (the mix) or by "model"
+        (the lead guitar model); `guitar_status` follows it. Two more files go beside the stems."""
+        if by not in ("stereo", "model"):
+            raise ValueError("unknown method")
+        folder = self.folder(song)
+        stem = sf.read(str(folder / "guitar.wav"), dtype="float32", always_2d=True)[0].T
+        if np.abs(stem).max() < 1e-4:
+            raise audio.StemError("empty")  # this song's guitar stem is silent
+        with self.lock:
+            job = self.guitar_jobs.get(song)
+            if job and job["state"] == "working":
+                return dict(job)
+            job = self.guitar_jobs[song] = {"state": "working", "stage": "splitting", "progress": 0.0,
+                                            "error": None, "result": None}
+        threading.Thread(target=self._split_guitar, args=(folder, stem, by, job), daemon=True).start()
+        return dict(job)
+
+    def guitar_status(self, song: str) -> dict:
+        self.folder(song)
+        with self.lock:
+            job = self.guitar_jobs.get(song)
+            return dict(job) if job else {"state": "none", "stage": "", "progress": 0.0, "error": None,
+                                          "result": self.guitar_split(song)}
+
+    def _split_guitar(self, folder, stem, by, job):
+        try:
+            if by == "stereo":
+                lead, rhythm, found = guitar.split(stem)
+            else:
+                if self.lead_model is None:
+                    def fetching(fraction):  # the first time: download it
+                        job.update(stage="fetching", progress=round(float(fraction), 4))
+                    fake = engine.default_engine() == "fake"
+                    self.lead_model = guitar.ToneLead() if fake else guitar.LeadModel(fetching)
+                job.update(stage="splitting", progress=0.0)
+                with self.gpu:
+                    lead = self.lead_model.lead(stem, lambda f: job.update(progress=round(float(f), 4)))
+                rhythm = stem - lead
+                found = {"suitable": True, "reason": "", "wide": 0.0, "middle": 0.0, "side": 0.0}
+            found["method"] = by
+            for name, part in (("guitar-lead", lead), ("guitar-rhythm", rhythm)):
+                part_file = folder / f".{name}.part.wav"
+                audio.write(part_file, part)
+                part_file.replace(folder / f"{name}.wav")
+            (folder / GUITAR).write_text(json.dumps(found))
+            job.update(state="done", progress=1.0, result=found)
+        except audio.StemError as problem:
+            log.warning("Guitar split failed (%s): %s", problem.code, problem)
+            job.update(state="failed", error=problem.code)
+        except Exception:
+            log.exception("Guitar split failed")
+            job.update(state="failed", error="model" if job["stage"] == "fetching" else "internal")
+
+    # ---- the kick, split off the drums --------------------------------
+    @staticmethod
+    def kick_possible() -> bool:
+        return any(m["id"] == "drumsep" and m["available"] for m in engine.models())
+
+    def split_kick(self, song: str) -> dict:
+        """Starts splitting the kick off the drum stem; `kick_status` follows it. Afterwards
+        kick.wav is the kick and drums.wav the rest, which add back up to the old drums."""
+        folder = self.folder(song)
+        if (folder / "kick.wav").is_file():
+            return {"state": "done", "stage": "", "progress": 1.0, "error": None}  # already apart
+        stem = sf.read(str(folder / "drums.wav"), dtype="float32", always_2d=True)[0].T
+        if np.abs(stem).max() < 1e-4:
+            raise audio.StemError("empty")
+        with self.lock:
+            job = self.kick_jobs.get(song)
+            if job and job["state"] == "working":
+                return dict(job)
+            job = self.kick_jobs[song] = {"state": "working", "stage": "splitting", "progress": 0.0, "error": None}
+        threading.Thread(target=self._split_kick, args=(folder, stem, job), daemon=True).start()
+        return dict(job)
+
+    def kick_status(self, song: str) -> dict:
+        folder = self.folder(song)
+        with self.lock:
+            job = self.kick_jobs.get(song)
+            if job:
+                return dict(job)
+        done = (folder / "kick.wav").is_file()
+        return {"state": "done" if done else "none", "stage": "", "progress": 1.0 if done else 0.0, "error": None}
+
+    def _split_kick(self, folder, stem, job):
+        try:
+            if self.kick_model is None:
+                def fetching(fraction):  # the first time: download it
+                    job.update(stage="fetching", progress=round(float(fraction), 4))
+                fake = engine.default_engine() == "fake"
+                self.kick_model = drums.ToneKick() if fake else drums.KickModel(fetching)
+            job.update(stage="splitting", progress=0.0)
+            with self.gpu:
+                kick = self.kick_model.kick(stem, lambda f: job.update(progress=round(float(f), 4)))
+            kit = stem - kick
+            for name, part in (("kick", kick), ("drums", kit)):
+                audio.write(folder / f".{name}.part.wav", part)
+            meta = json.loads((folder / META).read_text())
+            meta["peaks"] |= {"kick": audio.peaks(kick), "drums": audio.peaks(kit)}
+            (folder / f"{META}.part").write_text(json.dumps(meta))
+            # The kick first: a crash before the drums are replaced leaves a kick twice, never none.
+            (folder / ".kick.part.wav").replace(folder / "kick.wav")
+            (folder / ".drums.part.wav").replace(folder / "drums.wav")
+            (folder / f"{META}.part").replace(folder / META)
+            job.update(state="done", progress=1.0)
+        except audio.StemError as problem:
+            log.warning("Kick split failed (%s): %s", problem.code, problem)
+            job.update(state="failed", error=problem.code)
+        except Exception:
+            log.exception("Kick split failed")
+            job.update(state="failed", error="model" if job["stage"] == "fetching" else "internal")
+
     def cue_voice(self, song: str, index: int, path: str) -> dict:
         """Gives cue `index` the voice recorded at `path`, or its spoken name again when `path` is empty."""
         folder = self.folder(song)
@@ -288,7 +425,10 @@ class Studio:
         """Detailed waveform peaks, `rate` per second, for zooming in."""
         folder = self.folder(song)
         peaks = []
-        for stem in STEMS:
+        for stem in ALL_STEMS:
+            if not (folder / f"{stem}.wav").is_file():
+                peaks.append([])  # no kick of its own yet
+                continue
             info = sf.info(str(folder / f"{stem}.wav"))
             data = sf.read(str(folder / f"{stem}.wav"), dtype="float32", always_2d=True)[0].T
             peaks.append(audio.peaks(data, max(1, round(info.frames / info.samplerate * rate))))
@@ -393,6 +533,8 @@ class Studio:
                 parts[stem] = data
             else:
                 parts["rest"] = parts["rest"] + data if "rest" in parts else data
+        if (folder / "kick.wav").is_file():  # beats are found in the whole kit
+            parts["drums"] = parts["drums"] + sf.read(str(folder / "kick.wav"), dtype="float32", always_2d=True)[0].mean(1)
         return parts
 
     def pcm(self, song: str, start: int, count: int, speed: int = 100, key: int = 0) -> bytes:
@@ -412,9 +554,9 @@ class Studio:
         """Save what is heard now. With outputs assigned, one file channel per output."""
         folder = self.folder(song)
         files = self.practice.files(folder, speed, key)
-        gains = {s: min(max(float(gains.get(s, 0)), 0.0), 1.5) for s in STEMS}
+        gains = {s: min(max(float(gains.get(s, 0)), 0.0), 1.5) for s in ALL_STEMS if s in files}
         click, cue = (min(max(float(v), 0.0), 1.5) for v in (click, cue))
-        used = [s for s in STEMS if gains[s] > 0]
+        used = [s for s in gains if gains[s] > 0]
         if not used:
             raise audio.StemError("silent_mix")
         line = self.timeline(song) if click or cue else {"beats": [], "cues": []}
@@ -458,7 +600,7 @@ class Studio:
         peak = float(np.abs(total).max())
         if peak > 0.999:
             total *= 0.999 / peak
-        missing = [s for s in STEMS if s not in used]
+        missing = [s for s in gains if s not in used]
         if not missing:
             label = "mix"
         elif len(missing) <= 2:

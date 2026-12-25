@@ -109,18 +109,28 @@ class TorchEngine:
 
 
 def sw_ready() -> bool:
-    return SW_CHECKED.exists() and all((SW_DIR / name).is_file() for name in SW_FILES)
+    return ready(SW_DIR, SW_FILES, SW_CHECKED)
 
 
 def fetch_sw(progress=None):
     """Download BS-RoFormer SW once. `progress(fraction)` may raise to stop it."""
-    if sw_ready():
+    fetch(SW_DIR, SW_URL, SW_FILES, SW_CHECKED, progress, "BS-RoFormer SW")
+
+
+def ready(folder, files, checked) -> bool:
+    return checked.exists() and all((folder / name).is_file() for name in files)
+
+
+def fetch(folder, url, files, checked, progress=None, label="model"):
+    """Download `files` {name: (bytes, sha256)} from `url` into `folder` once, each checked
+    against its hash. `progress(fraction)` may raise to stop it."""
+    if ready(folder, files, checked):
         return
     from .audio import StemError
-    SW_DIR.mkdir(parents=True, exist_ok=True)
-    total, done = sum(size for size, _ in SW_FILES.values()), 0
-    for name, (size, digest) in SW_FILES.items():
-        target, part = SW_DIR / name, SW_DIR / (name + ".part")
+    folder.mkdir(parents=True, exist_ok=True)
+    total, done = sum(size for size, _ in files.values()), 0
+    for name, (size, digest) in files.items():
+        target, part = folder / name, folder / (name + ".part")
         made = hashlib.sha256()
         try:
             if target.is_file() and target.stat().st_size == size:  # fetched before, not yet checked
@@ -131,7 +141,7 @@ def fetch_sw(progress=None):
                     done += size
                     continue
                 made = hashlib.sha256()
-            with urllib.request.urlopen(SW_URL + name, timeout=60) as reply, open(part, "wb") as out:
+            with urllib.request.urlopen(url + name, timeout=60) as reply, open(part, "wb") as out:
                 for block in iter(lambda: reply.read(1 << 20), b""):
                     out.write(block)
                     made.update(block)
@@ -140,16 +150,16 @@ def fetch_sw(progress=None):
                         progress(min(done / total, 1.0))
         except OSError as problem:  # no network, or the host is down
             part.unlink(missing_ok=True)
-            raise StemError("model", f"BS-RoFormer SW download failed: {problem}")
+            raise StemError("model", f"{label} download failed: {problem}")
         except BaseException:
             part.unlink(missing_ok=True)
             raise
         if made.hexdigest() != digest:
             part.unlink(missing_ok=True)
-            raise StemError("model", f"BS-RoFormer SW {name} does not match its published hash")
+            raise StemError("model", f"{label} {name} does not match its published hash")
         if part.exists():
             part.replace(target)
-    SW_CHECKED.touch()
+    checked.touch()
 
 
 def demix(mix: np.ndarray, forward, chunk: int, overlap: int, step=None) -> np.ndarray:
@@ -226,8 +236,11 @@ def models() -> list:
     """What this Mac can split with, and whether it is on disk yet."""
     kind = default_engine()
     sw = kind == "fake" or (kind == "mlx" and importlib.util.find_spec("mlx_audio_separator") is not None)
+    from . import drums, guitar
     return [{"id": "htdemucs_6s", "available": True, "ready": True},
-            {"id": "bs-roformer-sw", "available": sw, "ready": kind == "fake" or sw_ready()}]
+            {"id": "bs-roformer-sw", "available": sw, "ready": kind == "fake" or sw_ready()},
+            {"id": "lead-rhythm", "available": sw, "ready": kind == "fake" or guitar.lead_ready()},
+            {"id": "drumsep", "available": sw, "ready": kind == "fake" or drums.kick_ready()}]
 
 
 class ToneEngine:

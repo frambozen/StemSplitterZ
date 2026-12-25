@@ -15,6 +15,7 @@ struct Settings: Decodable {
     let routes: [String: [Int]]
     let device: String
     let model: String?
+    let kick: Bool?
 }
 
 /// A splitting model: whether this Mac can run it, and whether it is downloaded yet.
@@ -57,6 +58,38 @@ struct Song: Decodable {
     let folder: String
     let seconds: Double
     var peaks: [[Double]]
+    /// The kick has been split off the drums: seven stems.
+    var kick: Bool = false
+    /// How the guitar stem split into lead and rhythm, once it has been.
+    var guitarSplit: GuitarSplit? = nil
+}
+
+/// Whether the guitar's stereo picture suited a lead/rhythm split, and why not.
+struct GuitarSplit: Decodable {
+    let suitable: Bool
+    let reason: String
+    let wide: Double
+    let middle: Double
+    let side: Double
+    /// "stereo" or "model".
+    let method: String?
+}
+
+/// The kick being split off the drums: "none", "working" (stage "fetching" or "splitting"), "done" or "failed".
+struct KickJob: Decodable {
+    let state: String
+    let stage: String
+    let progress: Double
+    let error: String?
+}
+
+/// A guitar split being made: "working" (stage "fetching" or "splitting"), "done" or "failed".
+struct GuitarJob: Decodable {
+    let state: String
+    let stage: String
+    let progress: Double
+    let error: String?
+    let result: GuitarSplit?
 }
 
 /// Detailed waveform peaks, `rate` per second, for zooming in.
@@ -143,6 +176,8 @@ struct PracticeReply: Decodable {
     let state: String
     let progress: Double
     let files: [String]
+    /// "lead" and "rhythm" guitar files, once the guitar has been split.
+    let parts: [String: String]?
 }
 
 struct Practice: Equatable {
@@ -158,18 +193,23 @@ struct Device: Identifiable, Equatable {
     var id: String { uid }
 }
 
-/// The eight things that can be sent to an output. The order matches engine.c.
+/// The nine things that can be sent to an output. The order matches engine.c: the six stems the
+/// splitting models make, then the kick, split off the drums afterwards.
 enum Source: Int, CaseIterable, Identifiable {
-    case drums, bass, vocals, guitar, piano, other, click, cue
+    case drums, bass, vocals, guitar, piano, other, kick, click, cue
 
-    static let stems: [Source] = [.drums, .bass, .vocals, .guitar, .piano, .other]
+    /// In the engine's (and the helper's) order.
+    static let stems: [Source] = [.drums, .bass, .vocals, .guitar, .piano, .other, .kick]
+    /// As the tracks are shown: the kick just above the drums.
+    static let lanes: [Source] = [.kick, .drums, .bass, .vocals, .guitar, .piano, .other]
     var id: Int { rawValue }
     var code: String { String(describing: self) }
-    var isStem: Bool { rawValue < 6 }
+    var isStem: Bool { rawValue < 7 }
 
     var color: Color {
         switch self {
         case .drums: return Color(red: 0.86, green: 0.29, blue: 0.20)
+        case .kick: return Color(red: 0.62, green: 0.16, blue: 0.13)
         case .bass: return Color(red: 0.25, green: 0.45, blue: 0.85)
         case .vocals: return Color(red: 0.82, green: 0.25, blue: 0.54)
         case .guitar: return Color(red: 0.76, green: 0.51, blue: 0.06)

@@ -17,6 +17,9 @@ import soundfile as sf
 from . import STEMS
 
 SPEEDS, KEYS = range(50, 126, 5), range(-6, 7)
+GUITAR_PARTS = ("guitar-lead", "guitar-rhythm")  # made by "Split guitar"
+PARTS = ("kick", *GUITAR_PARTS)  # rendered along with the stems once they exist
+UNPITCHED = ("drums", "kick")  # a new key leaves these alone
 KEEP_BYTES = 3 << 30
 
 
@@ -49,7 +52,8 @@ class Practice:
         return max(1, min(len(STEMS), (os.cpu_count() or 2) - 1, int(memory * 0.35 / need)))
 
     def _where(self, folder: Path, speed: int, key: int) -> Path:
-        stamp = f"{folder}|{(folder / 'drums.wav').stat().st_mtime_ns}|{speed}|{key}"
+        lead = folder / "guitar-lead.wav"  # a guitar split again must not reuse renders of the last one
+        stamp = f"{folder}|{(folder / 'drums.wav').stat().st_mtime_ns}|{lead.stat().st_mtime_ns if lead.is_file() else 0}|{speed}|{key}"
         return self.cache / hashlib.sha256(stamp.encode()).hexdigest()[:24]
 
     @staticmethod
@@ -61,13 +65,15 @@ class Practice:
 
     def files(self, folder: Path, speed: int, key: int) -> dict:
         """Stem files for this speed and key. KeyError until they are ready."""
-        original = {s: folder / f"{s}.wav" for s in STEMS}
+        original = {s: folder / f"{s}.wav" for s in (*STEMS, *PARTS) if (folder / f"{s}.wav").is_file()}
         if speed == 100 and key == 0:
             return original
         place = self._where(folder, speed, key)
-        files = {s: place / f"{s}.wav" for s in STEMS}
+        files = {s: place / f"{s}.wav" for s in original}
         if speed == 100:
-            files["drums"] = original["drums"]  # drums have no key
+            for s in UNPITCHED:
+                if s in original:
+                    files[s] = original[s]  # drums have no key
         if not all(f.is_file() for f in files.values()):
             raise KeyError("not rendered")
         return files
@@ -90,15 +96,17 @@ class Practice:
                 del self.jobs[place]
                 self._stop()
                 return {"state": "failed", "progress": 0, "frames": 0}
-            if job is None or any(f.cancelled() for f in job):
+            # Finished, yet files are missing: the guitar was split after this render. Render what is missing.
+            if job is None or any(f.cancelled() for f in job) or all(f.done() for f in job):
                 self._stop()  # only the newest choice matters
                 self._tidy()
                 place.mkdir(parents=True, exist_ok=True)
                 self.pool = ProcessPoolExecutor(self._workers(frames, speed),
                                                 multiprocessing.get_context("spawn"))
+                parts = [s for s in (*STEMS, *PARTS) if (folder / f"{s}.wav").is_file()]
                 job = [self.pool.submit(render, str(folder / f"{s}.wav"),
-                                        str(place / f"{s}.wav"), speed, 0 if s == "drums" else key)
-                       for s in STEMS if not (s == "drums" and speed == 100)
+                                        str(place / f"{s}.wav"), speed, 0 if s in UNPITCHED else key)
+                       for s in parts if not (s in UNPITCHED and speed == 100)
                        if not (place / f"{s}.wav").is_file()]
                 self.jobs = {place: job}
             done = sum(f.done() for f in job)

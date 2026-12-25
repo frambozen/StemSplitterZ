@@ -38,7 +38,7 @@ def build():
 
 
 lib = build()
-CLICK, CUE = 6, 7
+KICK, CLICK, CUE = 6, 7, 8
 BEATS = np.arange(0.5, 29.5, 60 / BPM)
 
 
@@ -80,7 +80,7 @@ class Player:
         return lambda *a: getattr(lib, "ssz_" + name)(self.e, *a)
 
     def only(self, *sources):
-        for i in range(8):
+        for i in range(9):
             lib.ssz_set_on(self.e, i, i in sources)
         self.run(0.2)
 
@@ -324,3 +324,31 @@ def test_plays_a_song_while_it_is_written():
     x = p.run(0.5)[0]
     assert np.allclose(x, 0.5, atol=1e-4)  # no dip at the handover
     assert not p.is_waiting()
+
+
+def test_kick_becomes_its_own_stem_without_a_dip():
+    """A finished song first plays its whole drum kit in the drums stem. When the kick has been
+    split off, the same song with kick and drums apart takes over mid-playback, with no dip."""
+    folder = TMP / "kick"
+    folder.mkdir(exist_ok=True)
+    n = 30 * RATE
+    whole, kick, kit = (folder / f"{name}.wav" for name in ("whole", "kick", "kit"))
+    sf.write(str(whole), np.tile([0.3, -0.3], (n, 1)), RATE, subtype="PCM_24")  # kick 0.1 + kit 0.2
+    sf.write(str(kick), np.tile([0.1, -0.1], (n, 1)), RATE, subtype="PCM_24")
+    sf.write(str(kit), np.tile([0.2, -0.2], (n, 1)), RATE, subtype="PCM_24")
+    silent = [FILES[i] for i in range(1, 6)]
+    p = Player(stems=[whole, *silent], family=9)
+    p.only(0, KICK)
+    p.seek(5.0)
+    p.play(0)
+    assert np.allclose(p.run(0.5)[0][2000:], 0.3, atol=1e-4)  # 6 stems, no kick file: plays as before
+    p.use(stems=[kit, *silent, kick], family=9)
+    x = p.run(0.5)[0]
+    assert np.allclose(x, 0.3, atol=1e-4)  # kick + drums: the same sound, no dip at the handover
+    p.only(KICK)
+    assert np.allclose(p.run(0.3)[0][-1000:], 0.1, atol=1e-4)  # the kick on its own source
+    p.only(0)
+    assert np.allclose(p.run(0.3)[0][-1000:], 0.2, atol=1e-4)  # the drums without it
+    lib.ssz_set_level(p.e, KICK, 0.5)
+    p.only(0, KICK)
+    assert np.allclose(p.run(0.3)[0][-1000:], 0.25, atol=1e-4)  # its own level

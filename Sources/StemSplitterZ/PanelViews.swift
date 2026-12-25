@@ -30,6 +30,88 @@ struct SideButton: View {
     }
 }
 
+/// Splitting the guitar into lead and rhythm, and choosing which the Guitar track plays.
+struct GuitarPartsView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        SideSection(title: model.t("Gitar melodi dan ritem", "Guitar lead and rhythm")) {
+            if let found = model.song?.guitarSplit {
+                Picker(model.t("Trek gitar memutar", "The Guitar track plays"),
+                       selection: Binding(get: { model.guitarPart }, set: { model.choose(guitarPart: $0) })) {
+                    Text(model.t("Keduanya", "Both")).tag("both")
+                    Text("Lead").tag("lead")
+                    Text(model.t("Ritem", "Rhythm")).tag("rhythm")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Text(found.suitable
+                     ? model.t("Lead untuk mempelajari solo; Ritem untuk memainkannya sendiri di atas iringan.",
+                               "Lead to learn the solo; Rhythm to play it yourself over the backing.")
+                       + (found.method == "model" ? model.t(" Dipisahkan dengan model AI.", " Split with the AI model.")
+                                                  : model.t(" Dipisahkan menurut stereo.", " Split by the stereo mix."))
+                     : model.guitarWarning(found))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Divider()
+                Text(model.t("Kurang bersih? Pisahkan lagi:", "Not clean enough? Split again:")).font(.callout).foregroundStyle(.secondary)
+                splitControls(again: true)
+            } else {
+                Text(model.t("Pisahkan stem gitar menjadi melodi (solo) dan ritem.",
+                             "Split the guitar stem into lead (solo) and rhythm."))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                splitControls(again: false)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func splitControls(again: Bool) -> some View {
+        if let best = model.leadModel {
+            Picker(model.t("Cara", "Method"), selection: $model.guitarBy) {
+                Text(model.t("Model AI", "AI model")).tag("model")
+                Text("Stereo").tag("stereo")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Text(model.guitarBy == "model"
+                 ? model.t("Model yang dilatih mengenali gitar melodi. Sekitar satu menit per lagu.", "A model trained to hear a lead guitar. About a minute per song.")
+                   + (best.ready ? "" : model.t(" Unduhan 337 MB saat pertama kali.", " Downloads 337 MB the first time."))
+                   + model.t(" Lisensinya belum pasti, jadi pakai untuk keperluan pribadi saja.", " Its licence is unverified, so keep it to personal use.")
+                 : model.t("Menurut posisi di stereo: cepat, paling cocok untuk ritem gitar di kiri dan kanan dengan solo di tengah.",
+                           "By position in the stereo mix: quick, best with rhythm guitars left and right and the solo in the middle."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        SideButton(model.splittingGuitar ? model.t("Memisahkan…", "Splitting…")
+                   : again ? model.t("Pisahkan lagi", "Split again") : model.t("Pisahkan gitar", "Split the guitar")) {
+            model.splitGuitar()
+        }
+        .disabled(model.splittingGuitar)
+    }
+}
+
+/// For a song whose kick is still in its drums: splitting it off, once.
+struct KickView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if let drumsep = model.kickModel, model.song?.kick == false {
+            Divider()
+            SideSection(title: "Kick") {
+                Text(model.t("Pisahkan kick dari drum menjadi trek sendiri. Sekitar satu menit.",
+                             "Split the kick off the drums into a track of its own. About a minute.")
+                     + (drumsep.ready ? "" : model.t(" Unduhan 437 MB saat pertama kali.", " Downloads 437 MB the first time."))
+                     + model.t(" Lisensi DrumSep tidak diketahui, jadi pakai untuk keperluan pribadi saja.",
+                               " DrumSep's licence is unknown, so keep it to personal use."))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                SideButton(model.splittingKick ? model.t("Memisahkan…", "Splitting…") : model.t("Pisahkan kick", "Separate the kick")) {
+                    model.splitKick()
+                }
+                .disabled(model.splittingKick)
+            }
+        }
+    }
+}
+
 struct OutputsView: View {
     @EnvironmentObject private var model: AppModel
 

@@ -19,7 +19,8 @@ final class Player {
              family: Int = 0) -> Bool {
         guard let song = ssz_song_new(Int32(speed)) else { return false }
         ssz_song_family(song, Int32(family))
-        for (index, file) in files.enumerated() where ssz_song_stem(song, Int32(index), file) != 0 {
+        // "" leaves a stem's slot silent: a song whose kick is still in its drums.
+        for (index, file) in files.enumerated() where !file.isEmpty && ssz_song_stem(song, Int32(index), file) != 0 {
             ssz_song_free(song)
             return false
         }
