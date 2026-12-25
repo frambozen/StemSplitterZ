@@ -24,7 +24,8 @@ TIMELINE = ".ssz-timeline.json"
 GUITAR = ".ssz-guitar.json"  # how the guitar stem split into lead and rhythm
 VOICES = ".ssz-voices"  # cue names recorded in the user's own voice
 VOICE_NAME = re.compile(r"^[0-9a-f]{24}\.wav$")
-VOICE_SECONDS = 6  # beats, chords and cues, editable
+VOICE_SECONDS = 6
+CLIP_SHORTEST, CLIP_LONGEST = 5.0, 20.0  # seconds a tone clip may last  # beats, chords and cues, editable
 
 
 def safe_name(name: str) -> str:
@@ -415,6 +416,27 @@ class Studio:
         except Exception:
             log.exception("Kick split failed")
             job.update(state="failed", error="model" if job["stage"] == "fetching" else "internal")
+
+    def export_clip(self, song: str, stem: str, start: float, end: float, path: str) -> str:
+        """A few seconds of one stem, as it was split (normal speed and key), as a 24-bit WAV at `path`:
+        a tone clip, for instance to search for the closest amp captures."""
+        folder = self.folder(song)
+        if stem not in ALL_STEMS or not (folder / f"{stem}.wav").is_file():
+            raise KeyError(stem)
+        target = Path(path).expanduser()
+        if target.suffix.lower() != ".wav" or not target.parent.is_dir():
+            raise ValueError("a clip is saved as a .wav file in an existing folder")
+        start, end = float(start), float(end)
+        info = sf.info(str(folder / f"{stem}.wav"))
+        if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end <= info.frames / info.samplerate + 0.01
+                and CLIP_SHORTEST - 0.01 <= end - start <= CLIP_LONGEST + 0.01):
+            raise ValueError(f"a clip lasts {CLIP_SHORTEST:g} to {CLIP_LONGEST:g} seconds, inside the song")
+        a, b = int(start * info.samplerate), min(info.frames, int(round(end * info.samplerate)))
+        data = sf.read(str(folder / f"{stem}.wav"), dtype="float32", always_2d=True, start=a, stop=b)[0]
+        part = target.with_name(f".{target.stem}.part.wav")
+        sf.write(str(part), np.clip(data, -1, 1), info.samplerate, subtype="PCM_24")
+        part.replace(target)
+        return str(target)
 
     def cue_voice(self, song: str, index: int, path: str) -> dict:
         """Gives cue `index` the voice recorded at `path`, or its spoken name again when `path` is empty."""

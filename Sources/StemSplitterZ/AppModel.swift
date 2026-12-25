@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Changes many times a second, so only the playhead and the time watch it.
 final class Playhead: ObservableObject {
@@ -338,6 +339,8 @@ final class AppModel: ObservableObject {
         let ready: PracticeReply = try await helper.ask("practice", ["song": name, "speed": 100, "key": 0])
         player.pause()
         practiceTask?.cancel()
+        previewingClip = false
+        clip = nil
         family += 1 // its own, so the kick, once split off, can take over with no gap
         self.song = song
         self.line = line
@@ -410,6 +413,7 @@ final class AppModel: ObservableObject {
 
     func togglePlay() {
         guard screen == .mixer else { return }
+        if previewingClip { return stopClipPreview() }
         if player.playing {
             player.pause()
         } else if outputs == 0 {
@@ -484,14 +488,18 @@ final class AppModel: ObservableObject {
     // MARK: - Mixer
 
     func applyLevels() {
+        // A tone clip is heard as it will be saved: its stem alone, at full level, with no click or cues.
+        let clipAlone = previewingClip ? clip?.stem : nil
         for source in Source.allCases {
             let on: Bool
             switch source {
-            case .click: on = clickOn
-            case .cue: on = voiceOn
-            default: on = soloed.isEmpty ? !muted.contains(source) : soloed.contains(source)
+            case .click: on = clickOn && clipAlone == nil
+            case .cue: on = voiceOn && clipAlone == nil
+            default:
+                if let clipAlone { on = source == clipAlone }
+                else { on = soloed.isEmpty ? !muted.contains(source) : soloed.contains(source) }
             }
-            player.set(source, level: levels[source] ?? 1, on: on)
+            player.set(source, level: source == clipAlone ? 1 : levels[source] ?? 1, on: on)
         }
     }
 
@@ -928,6 +936,110 @@ final class AppModel: ObservableObject {
         var index = 0
         while index < edges.count - 2, edges[index + 1] <= time + 0.001 { index += 1 }
         return edges[index + 1] - edges[index] > 0.25 ? edges[index]...edges[index + 1] : nil
+    }
+
+    // MARK: - Tone clips
+
+    /// A few seconds of one stem, to hear on its own and save as a WAV: for instance to search for
+    /// the closest amp captures (a NAM capture itself needs the dry guitar, which a recording lacks).
+    struct Clip: Equatable {
+        var stem: Source
+        var start: Double
+        var end: Double
+        var length: Double { end - start }
+    }
+
+    static let clipShortest = 5.0, clipLongest = 20.0, clipFirst = 10.0
+
+    @Published var clip: Clip?
+    @Published var previewingClip = false
+    private var loopBeforeClip: ClosedRange<Double>?
+
+    /// A new clip on `stem`'s track, from `time`, ten seconds long.
+    func makeClip(on stem: Source, at time: Double) {
+        guard let song, !preview, stem.isStem, stem != .kick || song.kick, stem != .lead || song.lead else { return }
+        stopClipPreview()
+        let length = min(AppModel.clipFirst, song.seconds)
+        let start = min(max(0, time), max(0, song.seconds - length))
+        clip = Clip(stem: stem, start: start, end: start + length)
+    }
+
+    func moveClip(to start: Double) {
+        guard var moved = clip, let song else { return }
+        let length = moved.length
+        moved.start = min(max(0, start), max(0, song.seconds - length))
+        moved.end = moved.start + length
+        clip = moved
+        if previewingClip { loopClip() }
+    }
+
+    /// Moves one edge, keeping the clip 5 to 20 seconds long and inside the song.
+    func resizeClip(start: Double? = nil, end: Double? = nil) {
+        guard var sized = clip, let song else { return }
+        if let start { sized.start = min(max(0, start, sized.end - AppModel.clipLongest), sized.end - AppModel.clipShortest) }
+        if let end { sized.end = max(min(song.seconds, end, sized.start + AppModel.clipLongest), sized.start + AppModel.clipShortest) }
+        clip = sized
+        if previewingClip { loopClip() }
+    }
+
+    func removeClip() {
+        stopClipPreview()
+        clip = nil
+    }
+
+    func toggleClipPreview() {
+        if previewingClip { stopClipPreview() } else { startClipPreview() }
+    }
+
+    /// The clip's track alone, round and round over the clip. The song's own loop, mute and solo come back after.
+    private func startClipPreview() {
+        guard let clip, !previewingClip else { return }
+        loopBeforeClip = loop
+        previewingClip = true
+        loopClip()
+        applyLevels()
+        player.seek(clip.start)
+        if !player.playing && outputs > 0 { player.play(countIn: false) }
+    }
+
+    private func loopClip() {
+        guard let clip else { return }
+        loop = clip.start...clip.end
+        rebuild()
+    }
+
+    func stopClipPreview() {
+        guard previewingClip else { return }
+        player.pause()
+        previewingClip = false
+        loop = loopBeforeClip
+        loopBeforeClip = nil
+        applyLevels()
+        rebuild()
+    }
+
+    /// Saves the clip, as the stem was split (normal speed and key), as a 24-bit WAV.
+    func exportClip() {
+        guard let clip, let song else { return }
+        stopClipPreview()
+        func time(_ seconds: Double) -> String {
+            let whole = Int(seconds.rounded())
+            return "\(whole / 60)m\(String(format: "%02d", whole % 60))s"
+        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.wav]
+        panel.directoryURL = URL(fileURLWithPath: song.folder)
+        panel.nameFieldStringValue = "\(song.song) – \(name(clip.stem)) \(time(clip.start))–\(time(clip.end)).wav"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            do {
+                let saved: String = try await helper.ask(
+                    "export_clip", ["song": song.song, "stem": clip.stem.code, "start": clip.start, "end": clip.end, "path": url.path])
+                note = t("Klip disimpan di ", "Clip saved to ") + saved
+            } catch {
+                problem = message(error)
+            }
+        }
     }
 
     func toggleLoop() {

@@ -52,8 +52,8 @@ struct MixerView: View {
                     ChordsView(pulse: model.pulse)
                     CueListView()
                 }
-                Text(model.t("Pintasan: Spasi putar, Return kembali ke awal, C tambah cue, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya.",
-                             "Shortcuts: Space plays, Return goes back to the start, C adds a cue, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice."))
+                Text(model.t("Pintasan: Spasi putar, Return kembali ke awal, C tambah cue, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya, ⌥-klik trek untuk membuat klip nada.",
+                             "Shortcuts: Space plays, Return goes back to the start, C adds a cue, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice, ⌥-click a track for a tone clip."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             .padding(28)
@@ -109,7 +109,7 @@ struct BoardView: View {
             track(height: 64) { ClickControls() } content: { BeatRuler(line: model.line, window: window) }
             ForEach(Source.lanes.filter { ($0 != .kick || model.showsKick) && ($0 != .lead || model.showsLead) }) { stem in
                 Divider()
-                track(height: 72) { StemControls(stem: stem) } content: {
+                track(height: 72, stem: stem) { StemControls(stem: stem) } content: {
                     WaveView(peaks: peaks(stem), seconds: seconds, window: window, top: top, color: stem.color)
                         .opacity(model.isHeard(stem) ? 1 : 0.22)
                         .overlay(alignment: .leading) {
@@ -119,6 +119,12 @@ struct BoardView: View {
                                 Text(model.leadWaiting).font(.callout).foregroundStyle(.secondary).padding(.leading, 12)
                             }
                         }
+                        .overlay {
+                            if let clip = model.clip, clip.stem == stem { ClipBlock(clip: clip, window: window) }
+                        }
+                }
+                if let clip = model.clip, clip.stem == stem {
+                    ClipBar(clip: clip, window: window) // on a line of its own, so nothing in it is cut off
                 }
             }
         }
@@ -163,19 +169,21 @@ struct BoardView: View {
     }
 
     private func track<Controls: View, Content: View>(
-        height: CGFloat, @ViewBuilder controls: () -> Controls, @ViewBuilder content: () -> Content
+        height: CGFloat, stem: Source? = nil, @ViewBuilder controls: () -> Controls, @ViewBuilder content: () -> Content
     ) -> some View {
         HStack(spacing: 0) {
             controls().padding(.horizontal, 12).frame(width: controlWidth)
-            content().frame(maxWidth: .infinity).contentShape(Rectangle()).modifier(SeekByClick())
+            content().frame(maxWidth: .infinity).contentShape(Rectangle()).modifier(SeekByClick(stem: stem))
         }
         .frame(height: height)
     }
 }
 
 /// Clicking a track moves the song there; dragging a zoomed-in track moves the view along.
+/// Option-clicking a stem's track makes a tone clip there.
 private struct SeekByClick: ViewModifier {
     @EnvironmentObject private var model: AppModel
+    var stem: Source? = nil
     @State private var width: CGFloat = 1
     @State private var dragFrom: Double?
 
@@ -186,7 +194,10 @@ private struct SeekByClick: ViewModifier {
                     .onAppear { width = box.size.width }
                     .onChange(of: box.size.width) { _, new in width = new }
             })
-            .onTapGesture { place in model.seek(model.window.time(Double(place.x), Double(width))) }
+            .onTapGesture { place in
+                let time = model.window.time(Double(place.x), Double(width))
+                if let stem, NSEvent.modifierFlags.contains(.option) { model.makeClip(on: stem, at: time) } else { model.seek(time) }
+            }
             .gesture(DragGesture(minimumDistance: 4)
                 .onChanged { drag in
                     guard model.zoom > 1 else { return }
@@ -199,6 +210,93 @@ private struct SeekByClick: ViewModifier {
                     if dragFrom != nil { NSCursor.arrow.set() }
                     dragFrom = nil
                 })
+    }
+}
+
+/// The tone clip's length and buttons, on a line under its track, starting below the clip.
+struct ClipBar: View {
+    @EnvironmentObject private var model: AppModel
+    let clip: AppModel.Clip
+    let window: TimeWindow
+    @State private var size = CGSize(width: 260, height: 0)
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: controlWidth)
+            GeometryReader { box in
+                let width = Double(box.size.width)
+                let left = min(max(0, window.x(clip.start, width)), max(0, width - Double(size.width)))
+                bar
+                    .fixedSize()
+                    .background(GeometryReader { me in Color.clear.onAppear { size = me.size } })
+                    .offset(x: left, y: 3)
+            }
+        }
+        .frame(height: 30)
+    }
+
+    private var bar: some View {
+        HStack(spacing: 10) {
+            Text(String(format: "%.1f s", clip.length)).monospacedDigit().foregroundStyle(.secondary)
+            Button { model.toggleClipPreview() } label: { Image(systemName: model.previewingClip ? "stop.fill" : "play.fill") }
+            .help(model.t("Dengarkan klip ini saja (Spasi)", "Hear this clip alone (Space)"))
+            Button { model.exportClip() } label: { Image(systemName: "square.and.arrow.down") }
+            .help(model.t("Simpan klip sebagai WAV", "Save the clip as a WAV"))
+            Button { model.removeClip() } label: { Image(systemName: "xmark") }
+                .help(model.t("Hapus klip (Esc)", "Remove the clip (Esc)"))
+        }
+        .controlSize(.small)
+    }
+}
+
+/// A tone clip on its track: drag it to move it, drag an edge to make it 5 to 20 seconds long.
+struct ClipBlock: View {
+    @EnvironmentObject private var model: AppModel
+    let clip: AppModel.Clip
+    let window: TimeWindow
+    @State private var before: AppModel.Clip?
+
+    var body: some View {
+        GeometryReader { box in
+            let width = Double(box.size.width)
+            let left = window.x(clip.start, width), right = window.x(clip.end, width)
+            let perPoint = window.span / max(width, 1)
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.accentColor.opacity(model.previewingClip ? 0.3 : 0.18))
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 1.5))
+                    .contentShape(Rectangle())
+                    .gesture(drag { start, moved in model.moveClip(to: start.start + moved * perPoint) })
+                HStack(spacing: 0) {
+                    edge.gesture(drag { start, moved in model.resizeClip(start: start.start + moved * perPoint) })
+                    Spacer(minLength: 0)
+                    edge.gesture(drag { start, moved in model.resizeClip(end: start.end + moved * perPoint) })
+                }
+            }
+            .frame(width: max(12, right - left), height: box.size.height)
+            .offset(x: left)
+        }
+        .clipped()
+    }
+
+    /// A handle at one end of the clip.
+    private var edge: some View {
+        Rectangle()
+            .fill(Color.accentColor.opacity(0.001))
+            .frame(width: 8)
+            .contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+    }
+
+    /// A drag that reports the clip as it was when the drag began, and how far it has gone, in points.
+    private func drag(_ change: @escaping (AppModel.Clip, Double) -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { motion in
+                let start = before ?? clip
+                before = start
+                change(start, Double(motion.translation.width))
+            }
+            .onEnded { _ in before = nil }
     }
 }
 

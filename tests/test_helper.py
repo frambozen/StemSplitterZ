@@ -712,3 +712,27 @@ def test_kick_is_split_off_the_drums(app, tmp_path):
     assert app.ask("kick_status", song="New")["state"] in ("working", "done")
     assert wait_kick("New")["state"] == "done" and (ROOT / "out" / "New" / "kick.wav").is_file()
     app.ask("save_settings", change={"kick": False})
+
+
+def test_tone_clip_export(app, tmp_path):
+    drum_loop(tmp_path / "Clip.wav", seconds=30)
+    assert app.split(tmp_path / "Clip.wav")["state"] == "done"
+    folder = ROOT / "out" / "Clip"
+    guitar = sf.read(str(folder / "guitar.wav"), dtype="float32")[0]
+    target = tmp_path / "clips" / "Clip - Guitar.wav"
+    target.parent.mkdir()
+    saved = app.ask("export_clip", song="Clip", stem="guitar", start=4.0, end=14.0, path=str(target))
+    assert saved == str(target)
+    clip, rate = sf.read(saved, dtype="float32")
+    info = sf.info(saved)
+    assert rate == RATE and info.subtype == "PCM_24" and info.channels == 2 and abs(len(clip) - 10 * RATE) <= 1
+    assert np.abs(clip - guitar[4 * RATE:4 * RATE + len(clip)]).max() < 1e-4  # the stem itself, from 0:04
+    assert not list(target.parent.glob(".*.part.wav"))
+    ask = lambda **k: app.ask("export_clip", song="Clip", **{"stem": "guitar", "start": 4.0, "end": 14.0, "path": str(target), **k})
+    assert ask(end=7.0) == {"error": "bad_request"}  # shorter than 5 s
+    assert ask(end=30.0) == {"error": "bad_request"}  # longer than 20 s
+    assert ask(start=25.0, end=40.0) == {"error": "bad_request"}  # past the end
+    assert ask(path=str(tmp_path / "x.mp3")) == {"error": "bad_request"}
+    assert ask(path=str(tmp_path / "missing" / "x.wav")) == {"error": "bad_request"}
+    assert ask(stem="kick") == {"error": "not_found"}  # no kick of its own
+    assert ask(stem="../../x") == {"error": "not_found"}
