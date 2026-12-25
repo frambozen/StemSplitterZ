@@ -44,6 +44,10 @@ struct GuitarPartsView: View {
                                                   : model.t(" Dipisahkan menurut stereo.", " Split by the stereo mix."))
                      : model.guitarWarning(found))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                SideButton(model.t("Gabungkan menjadi satu gitar", "Merge into one guitar")) { model.mergeGuitar() }
+                    .disabled(model.splittingGuitar)
+                    .help(model.t("Gitar melodi dan ritem kembali menjadi satu trek Gitar; bisa dipisahkan lagi kapan saja.",
+                                  "Lead and rhythm become one Guitar track again; you can split it again any time."))
                 Divider()
                 Text(model.t("Kurang bersih? Pisahkan lagi:", "Not clean enough? Split again:")).font(.callout).foregroundStyle(.secondary)
                 splitControls(again: true)

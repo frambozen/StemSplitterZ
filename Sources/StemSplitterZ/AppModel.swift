@@ -641,7 +641,9 @@ final class AppModel: ObservableObject {
 
     /// The Lead guitar track shows once the song has a lead, while one is split off, and,
     /// with the setting on, from the start, empty.
-    var showsLead: Bool { song?.lead == true || splittingGuitar || (leadOn && leadModel != nil) }
+    var showsLead: Bool {
+        song?.lead == true || splittingGuitar || song?.planned.contains("lead") == true || (preview && leadOn && leadModel != nil)
+    }
 
     /// What the empty Lead guitar track says until the lead is apart.
     var leadWaiting: String {
@@ -681,8 +683,9 @@ final class AppModel: ObservableObject {
         Task {
             var job: GuitarJob
             do { job = try await helper.ask("guitar_status", ["song": name]) } catch { return }
-            // Not started, or cut short when the app was quit: with the setting on, it starts now.
-            if !again && job.state != "working" && job.state != "done" && leadOn && leadModel != nil && song?.lead == false {
+            // Chosen when the song was split, but cut short (the app quit): it starts again now.
+            if !again && job.state != "working" && job.state != "done" && song?.planned.contains("lead") == true
+                && leadModel != nil && song?.lead == false {
                 guard let started: GuitarJob = try? await helper.ask("split_guitar", ["song": name, "by": "model"]) else { return }
                 job = started
             }
@@ -747,6 +750,41 @@ final class AppModel: ObservableObject {
         } else {
             practiceTask?.cancel()
             practiceTask = Task { await prepare(practice) } // another speed or key: rendered first
+        }
+    }
+
+    /// Lead and rhythm back into one guitar track, as it was split from the song.
+    func mergeGuitar() {
+        guard let song, song.lead, !preview, !splittingGuitar else { return }
+        let name = song.song
+        Task {
+            do {
+                let _: Merged = try await helper.ask("merge_guitar", ["song": name])
+                let fresh: Song = try await helper.ask("song", ["song": name])
+                let ready: PracticeReply = try await helper.ask(
+                    "practice", ["song": name, "speed": practice.speed, "key": practice.key])
+                guard self.song?.song == name else { return }
+                self.song?.lead = false
+                self.song?.guitarSplit = nil
+                self.song?.planned = fresh.planned
+                self.song?.peaks = fresh.peaks
+                muted.remove(.lead)
+                soloed.remove(.lead)
+                applyLevels()
+                wave = nil
+                loadWave(name)
+                note = t("Gitar melodi dan ritem digabung kembali menjadi satu Gitar.", "Lead and rhythm are one guitar again.")
+                family += 1 // other audio: a short crossfade, not a cut
+                if ready.state == "ready" {
+                    files = ready.files
+                    rebuild()
+                } else {
+                    practiceTask?.cancel()
+                    practiceTask = Task { await prepare(practice) }
+                }
+            } catch {
+                problem = message(error)
+            }
         }
     }
 
@@ -1122,8 +1160,11 @@ final class AppModel: ObservableObject {
     /// How far the kick split of the open song is, while it runs.
     @Published var kickProgress: (stage: String, progress: Double)?
 
-    /// The Kick track shows once the song has a kick, and, with the setting on, from the start, empty.
-    var showsKick: Bool { song?.kick == true || (kickOn && kickModel != nil) }
+    /// The Kick track shows once the song has a kick, and empty while it is to come: during a split
+    /// with the setting on, and for a song that was split with it.
+    var showsKick: Bool {
+        song?.kick == true || splittingKick || song?.planned.contains("kick") == true || (preview && kickOn && kickModel != nil)
+    }
 
     /// What the empty Kick track says until the kick is apart.
     var kickWaiting: String {
@@ -1161,8 +1202,8 @@ final class AppModel: ObservableObject {
         Task {
             var job: KickJob
             do { job = try await helper.ask("kick_status", ["song": name]) } catch { return }
-            // Not started, or cut short when the app was quit: with the setting on, it starts now.
-            if job.state != "working" && job.state != "done" && kickOn && kickModel != nil {
+            // Chosen when the song was split, but cut short (the app quit): it starts again now.
+            if job.state != "working" && job.state != "done" && song?.planned.contains("kick") == true && kickModel != nil {
                 guard let started: KickJob = try? await helper.ask("split_kick", ["song": name]) else { return } // silent drums
                 job = started
             }

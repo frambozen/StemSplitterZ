@@ -748,3 +748,40 @@ def test_song_remembers_the_url_it_came_from(app, tmp_path):
     mono = np.zeros((2, RATE * 3), np.float32)
     name = studio._save("From The Web", {s: mono for s in STEMS}, lambda f: None, "https://www.youtube.com/watch?v=abc")
     assert app.ask("song", song=name)["url"] == "https://www.youtube.com/watch?v=abc"
+
+
+def test_kick_and_lead_are_planned_when_a_song_is_split(app, tmp_path):
+    """Only a song split with the choices on gets its kick or lead by itself (again if cut short);
+    songs made before never start splitting when they are opened."""
+    drum_loop(tmp_path / "Before.wav", seconds=4)
+    assert app.split(tmp_path / "Before.wav")["state"] == "done"
+    assert app.ask("song", song="Before")["planned"] == []
+    app.ask("save_settings", change={"kick": True, "lead": True})
+    drum_loop(tmp_path / "After.wav", seconds=4)
+    assert app.split(tmp_path / "After.wav")["state"] == "done"
+    assert app.ask("song", song="After")["planned"] == ["kick", "lead"]
+    assert app.ask("song", song="Before")["planned"] == []  # turning the choices on later does not touch it
+    app.ask("save_settings", change={"kick": False, "lead": False})
+    for song in ("After",):  # let its background splits finish before the next test
+        for status in ("kick_status", "guitar_status"):
+            while app.ask(status, song=song)["state"] == "working":
+                time.sleep(0.05)
+
+
+def test_merge_lead_and_rhythm_back_into_one_guitar(app, tmp_path):
+    drum_loop(tmp_path / "Merge.wav", seconds=8)
+    assert app.split(tmp_path / "Merge.wav")["state"] == "done"
+    folder = ROOT / "out" / "Merge"
+    sf.write(str(folder / "guitar.wav"), guitars(seconds=8)[0].T, RATE, subtype="PCM_24")
+    whole = sf.read(str(folder / "guitar.wav"), dtype="float32")[0]
+    assert app.ask("merge_guitar", song="Merge") == {"merged": False}  # nothing to merge yet
+    assert split_guitar(app, "Merge", "model")["state"] == "done"
+    assert app.ask("song", song="Merge")["lead"]
+    assert app.ask("merge_guitar", song="Merge") == {"merged": True}
+    assert np.abs(sf.read(str(folder / "guitar.wav"), dtype="float32")[0] - whole).max() < 1e-5  # the whole guitar again
+    assert not (folder / "lead.wav").exists() and not (folder / ".ssz-guitar.json").exists()
+    song = app.ask("song", song="Merge")
+    assert not song["lead"] and song["guitar_split"] is None and "lead" not in song["planned"] and song["peaks"][7] == []
+    assert app.ask("practice", song="Merge", speed=100, key=0)["files"][7] == ""
+    assert app.ask("guitar_status", song="Merge")["state"] == "none"
+    assert split_guitar(app, "Merge", "stereo")["state"] == "done"  # and it can be split again

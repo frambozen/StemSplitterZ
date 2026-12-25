@@ -63,11 +63,14 @@ class Helper:
         data = self.studio.song(song)
         return {"song": song, "folder": data["folder"], "seconds": data["frames"] / data["rate"],
                 "peaks": [data["peaks"].get(s, []) for s in ALL_STEMS], "kick": "kick" in data["peaks"],
-                "lead": "lead" in data["peaks"], "url": data.get("url"),
+                "lead": "lead" in data["peaks"], "url": data.get("url"), "planned": data.get("planned", []),
                 "guitar_split": self.studio.guitar_split(song)}
 
     def split_guitar(self, song, by="stereo"):
         return self.studio.split_guitar(song, by)
+
+    def merge_guitar(self, song):
+        return self.studio.merge_guitar(song)
 
     def guitar_status(self, song):
         return self.studio.guitar_status(song)

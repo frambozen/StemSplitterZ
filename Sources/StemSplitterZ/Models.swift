@@ -65,6 +65,8 @@ struct Song: Decodable {
     var lead: Bool = false
     /// The page the song was downloaded from, when it came from a URL.
     var url: String? = nil
+    /// "kick" and "lead": split off after this song, as chosen when it was split.
+    var planned: [String] = []
     /// How the guitar stem split into lead and rhythm, once it has been.
     var guitarSplit: GuitarSplit? = nil
 }
@@ -86,6 +88,11 @@ struct KickJob: Decodable {
     let stage: String
     let progress: Double
     let error: String?
+}
+
+/// Whether lead and rhythm were merged back into one guitar (false: it was one already).
+struct Merged: Decodable {
+    let merged: Bool
 }
 
 /// A guitar split being made: "working" (stage "fetching" or "splitting"), "done" or "failed".

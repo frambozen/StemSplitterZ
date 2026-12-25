@@ -240,6 +240,12 @@ class Studio:
                     "created": datetime.now().isoformat(timespec="seconds")}
             if url:
                 meta["url"] = url  # where the song came from, shown under its title
+            # What is split off after this song, chosen now: it resumes when reopened only if it was
+            # cut short (the app quit), and songs made before never start splitting by themselves.
+            chosen = settings.load()
+            meta["planned"] = [part for part, wanted, possible in (("kick", chosen["kick"], self.kick_possible),
+                                                                   ("lead", chosen["lead"], self.lead_possible))
+                               if wanted and possible()]
             (work / META).write_text(json.dumps(meta))
             work.rename(folder)  # the finished folder appears all at once
         finally:
@@ -322,6 +328,31 @@ class Studio:
                                             "error": None, "result": None}
         threading.Thread(target=self._split_guitar, args=(folder, stem, by, job), daemon=True).start()
         return dict(job)
+
+    def merge_guitar(self, song: str) -> dict:
+        """Lead and rhythm back into one guitar stem: the whole guitar as it was split from the song."""
+        folder = self.folder(song)
+        with self.lock:
+            job = self.guitar_jobs.get(song)
+            if job and job["state"] == "working":
+                raise ValueError("the guitar is being split")
+        if not (folder / "lead.wav").is_file():
+            return {"merged": False}  # one guitar already
+        with self.meta_lock:
+            whole = sum(sf.read(str(folder / f"{name}.wav"), dtype="float32", always_2d=True)[0] for name in ("guitar", "lead"))
+            audio.write(folder / ".guitar.part.wav", whole.T, "FLOAT")
+            (folder / ".guitar.part.wav").replace(folder / "guitar.wav")
+            (folder / "lead.wav").unlink()
+            (folder / GUITAR).unlink(missing_ok=True)
+            meta = json.loads((folder / META).read_text())
+            meta["peaks"].pop("lead", None)
+            meta["peaks"]["guitar"] = audio.peaks(whole.T)
+            meta["planned"] = [part for part in meta.get("planned", []) if part != "lead"]  # not split again on reopening
+            (folder / f"{META}.part").write_text(json.dumps(meta))
+            (folder / f"{META}.part").replace(folder / META)
+        with self.lock:
+            self.guitar_jobs.pop(song, None)
+        return {"merged": True}
 
     def guitar_status(self, song: str) -> dict:
         self.folder(song)
