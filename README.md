@@ -15,6 +15,15 @@ The first run downloads the engine and the model. After changing only the app's 
 
 To work on it in Xcode, run `bash install.sh` once, then open `Package.swift`.
 
+## Two splitting models
+
+Choose on the start screen; the choice applies to the next split and is remembered.
+
+- **Standard (fast)**: `htdemucs_6s`. The default, and the only choice on Intel Macs.
+- **High quality (BS-RoFormer SW)**, Apple silicon only. Clearly cleaner stems, most of all guitar and piano, but slower: about 1.7× realtime on an M1 Pro. The 699 MB model is downloaded the first time it is used, from one pinned revision of [ssmall256/mlx-audio-separator](https://huggingface.co/ssmall256/mlx-audio-separator), and checked against its published SHA-256. Nobody has granted a licence for these weights, so keep this model to personal use.
+
+Each song's `.stemsplitterz.json` records which model split it.
+
 ## Listen while it splits
 
 The mixer opens as soon as the first 10 seconds are split, and the rest follows in the background. Parts not split yet are hatched. If you jump to one, StemSplitterZ splits that part next; playback fades out at the edge of what is ready and goes on when the next part arrives. When the split is finished, the stems, beats and chords take over without a gap. Speed, key, cues, click and saving a mix wait until then.
@@ -42,7 +51,7 @@ Sources/CStemSplitterZAudio/                helper/StemSplitterZ/
 | `AppModel.swift` | The app's state and every action |
 | `helper.py`, `timeline.py` | Requests from the app; rules for editing beats, chords and cues |
 | `beats.py`, `chords.py` | Detection |
-| `engine.py`, `progressive.py` | Splitting, in parts that can be heard straight away |
+| `engine.py`, `progressive.py` | Splitting (htdemucs_6s or BS-RoFormer SW), in parts that can be heard straight away |
 | `practice.py` | Speed and key |
 
 ## On stage
@@ -79,9 +88,10 @@ Ideas: video file import; direct links to audio files you may download; slash, s
 
 | Component | Licence |
 | --- | --- |
-| Demucs, demucs-mlx, MLX, Signalsmith Stretch, python-stretch | MIT |
+| Demucs, demucs-mlx, MLX, mlx-audio-separator, Signalsmith Stretch, python-stretch | MIT |
 | PyTorch (Intel only) | BSD-style |
 | libsndfile, soxr | LGPL 2.1 |
 | `htdemucs_6s` weights | The IQALA author notes their licence is unconfirmed. Check it before commercial use. |
+| BS-RoFormer SW weights (optional) | Unknown: no licence has been granted. The source model card says so. Personal use only. |
 
 `install.sh` downloads these; none are included here.

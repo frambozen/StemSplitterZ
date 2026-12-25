@@ -7,12 +7,21 @@ struct Hello: Decodable {
     let maxMegabytes: Int
     let extensions: [String]
     let settings: Settings
+    let models: [ModelOption]
 }
 
 struct Settings: Decodable {
     let lang: String?
     let routes: [String: [Int]]
     let device: String
+    let model: String?
+}
+
+/// A splitting model: whether this Mac can run it, and whether it is downloaded yet.
+struct ModelOption: Decodable {
+    let id: String
+    let available: Bool
+    let ready: Bool
 }
 
 struct SongItem: Decodable, Identifiable {

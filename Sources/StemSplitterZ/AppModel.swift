@@ -48,6 +48,8 @@ final class AppModel: ObservableObject {
     @Published var lang = Locale.preferredLanguages.first?.hasPrefix("en") == true ? "en" : "id"
     @Published var hello: Hello?
     @Published var songs: [SongItem] = []
+    /// "htdemucs_6s" (standard) or "bs-roformer-sw" (high quality), for the next split.
+    @Published var splitModel = "htdemucs_6s"
     @Published var problem: String?
     @Published var note = ""
 
@@ -121,6 +123,7 @@ final class AppModel: ObservableObject {
                 lang = hello.settings.lang ?? lang
                 routes = hello.settings.routes
                 deviceChoice = hello.settings.device
+                splitModel = hello.settings.model ?? splitModel
                 songs = try await helper.ask("songs")
                 screen = .start
                 if let opened { split(opened) }
@@ -271,6 +274,7 @@ final class AppModel: ObservableObject {
         note = t("Selesai. Keenam stem ada di ", "Finished. All six stems are in ") + song.folder
         loadVoices()
         loadWave(name)
+        if let fresh: Hello = try? await helper.ask("hello") { hello = fresh } // a model may be downloaded now
     }
 
     private func leavePreview() {
@@ -847,6 +851,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The high-quality model, when this Mac can run it.
+    var highQuality: ModelOption? { hello?.models.first { $0.id == "bs-roformer-sw" && $0.available } }
+
+    func choose(splitModel id: String) {
+        splitModel = id
+        saveSettings(["model": id])
+    }
+
     func choose(device uid: String) {
         deviceChoice = uid
         saveSettings(["device": uid])
@@ -901,6 +913,7 @@ final class AppModel: ObservableObject {
         case "downloading": return t("Mengunduh audio", "Downloading audio") + " \(Int((job?.progress ?? 0) * 100))%"
         case "reading": return t("Membaca lagu", "Reading the song")
         case "model": return t("Menyiapkan model", "Preparing the model")
+        case "fetching": return t("Mengunduh model kualitas tinggi (sekali saja)", "Downloading the high-quality model (only once)") + " \(Int((job?.progress ?? 0) * 100))%"
         case "separating": return t("Memisahkan stem", "Splitting stems") + " \(Int((job?.progress ?? 0) * 100))%"
         case "saving": return t("Menyimpan stem, ketukan, dan akor", "Saving stems, beats and chords")
         default: return t("Membuka lagu", "Opening the song")

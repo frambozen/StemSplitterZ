@@ -9,7 +9,7 @@ import os
 import threading
 from pathlib import Path
 
-from . import __version__, STEMS, audio, paths, settings, timeline, voice
+from . import __version__, STEMS, audio, engine, paths, settings, timeline, voice
 from .jobs import Studio
 from .practice import Practice
 
@@ -24,7 +24,7 @@ class Helper:
     def hello(self):
         return {"version": __version__, "output": str(paths.OUTPUT), "max_minutes": audio.MAX_SECONDS // 60,
                 "max_megabytes": audio.MAX_BYTES >> 20, "extensions": sorted(e[1:] for e in audio.EXTENSIONS),
-                "settings": settings.load()}
+                "settings": settings.load(), "models": engine.models()}
 
     def songs(self):
         return self.studio.songs()

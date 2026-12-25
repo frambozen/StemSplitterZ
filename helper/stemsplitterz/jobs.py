@@ -36,7 +36,7 @@ class Studio:
         self.lock = threading.Lock()
         self.jobs = {}
         self.queue = queue.Queue()
-        self.engine = None
+        self.engine, self.engine_model = None, None
         self.timeline_lock = threading.Lock()
         self.practice = Practice(paths.CACHE)
         shutil.rmtree(paths.PREVIEW, ignore_errors=True)  # left by an earlier run
@@ -50,7 +50,8 @@ class Studio:
     def submit(self, source: Path, name: str, keep: bool = False) -> dict:
         job = {"id": uuid.uuid4().hex, "name": safe_name(name), "state": "waiting",
                "stage": "waiting", "progress": 0.0, "error": None, "song": None,
-               "preview": None, "_focus": None, "_source": source, "_keep": keep, "_cancel": threading.Event()}
+               "preview": None, "_focus": None, "_source": source, "_keep": keep, "_cancel": threading.Event(),
+               "_model": settings.load()["model"]}
         with self.lock:
             self.jobs[job["id"]] = job
         self.queue.put(job)
@@ -67,7 +68,7 @@ class Studio:
         job = {"id": uuid.uuid4().hex, "name": name, "state": "waiting",
                "stage": "downloading", "progress": 0.0, "error": None, "song": None,
                "preview": None, "_focus": None, "_source": None, "_keep": False,
-               "_cancel": threading.Event(), "_url": url, "_tmpdir": tmpdir}
+               "_cancel": threading.Event(), "_url": url, "_tmpdir": tmpdir, "_model": settings.load()["model"]}
         with self.lock:
             self.jobs[job["id"]] = job
         self.queue.put(job)
@@ -117,7 +118,7 @@ class Studio:
             except Exception:
                 log.exception("Separation failed")
                 job.update(state="failed",
-                           error="model" if job["stage"] == "model" else "internal")
+                           error="model" if job["stage"] in ("model", "fetching") else "internal")
             finally:
                 if not job["_keep"] and job.get("_source"):
                     Path(job["_source"]).unlink(missing_ok=True)
@@ -153,9 +154,16 @@ class Studio:
         job.update(state="working", stage="reading")
         mix = audio.load(job["_source"])
         step(0)
-        if self.engine is None:
+        if self.engine is None or self.engine_model != job["_model"]:
+            self.engine = None  # the old model's memory goes before the new one arrives
             job["stage"] = "model"
-            self.engine = engine.load()
+
+            def fetching(fraction):  # the first time BS-RoFormer SW is chosen
+                step(0)  # cancelled?
+                job.update(stage="fetching", progress=round(float(fraction), 4))
+
+            self.engine = engine.load(job["_model"], fetching)
+            self.engine_model = job["_model"]
         job["stage"] = "separating"
         # Only the newest preview is kept: the app may still be playing it.
         shutil.rmtree(paths.PREVIEW, ignore_errors=True)

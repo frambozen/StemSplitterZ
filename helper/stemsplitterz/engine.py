@@ -1,8 +1,17 @@
-"""Runs htdemucs_6s: MLX on Apple silicon, PyTorch on Intel Macs."""
+"""Runs the splitting model.
+
+htdemucs_6s: MLX on Apple silicon, PyTorch on Intel Macs. The default.
+bs-roformer-sw: BS-RoFormer SW on MLX, Apple silicon only. Clearer stems, slower,
+and 699 MB fetched the first time it is chosen. Its weights' licence is unknown.
+"""
+import hashlib
+import importlib.util
+import json
 import math
 import os
 import platform
 import sys
+import urllib.request
 
 import numpy as np
 
@@ -10,6 +19,18 @@ from . import STEMS, paths
 
 MODEL = "htdemucs_6s"
 OVERLAP = 0.25
+MODELS = ("htdemucs_6s", "bs-roformer-sw")
+
+# BS-RoFormer SW, already converted for MLX. One revision, checked by hash, so the
+# files cannot change underneath the app.
+SW_DIR = paths.MODELS / "bs-roformer-sw"
+SW_URL = ("https://huggingface.co/ssmall256/mlx-audio-separator/resolve/"
+          "679ec88c16a262170d617b02ee7f25da6dd137eb/models/bs-roformer-sw/")
+SW_FILES = {  # name: (bytes, sha256)
+    "config.json": (4282, "386a86c2061536d2dca349943f1027f3ac5472ccb22b0e18bd528519b90f8931"),
+    "model.safetensors": (698841589, "f95907cd5bfdbc783c1cb32f6aafc49b8b6a598477a9d4a48b4f9191c5167707"),
+}
+SW_CHECKED = SW_DIR / ".checked"  # hashes matched once; not worth 700 MB of reading each time
 
 
 class Cancelled(Exception):
@@ -87,6 +108,128 @@ class TorchEngine:
         return dict(zip(self.sources, (out * std + mean).numpy()))
 
 
+def sw_ready() -> bool:
+    return SW_CHECKED.exists() and all((SW_DIR / name).is_file() for name in SW_FILES)
+
+
+def fetch_sw(progress=None):
+    """Download BS-RoFormer SW once. `progress(fraction)` may raise to stop it."""
+    if sw_ready():
+        return
+    from .audio import StemError
+    SW_DIR.mkdir(parents=True, exist_ok=True)
+    total, done = sum(size for size, _ in SW_FILES.values()), 0
+    for name, (size, digest) in SW_FILES.items():
+        target, part = SW_DIR / name, SW_DIR / (name + ".part")
+        made = hashlib.sha256()
+        try:
+            if target.is_file() and target.stat().st_size == size:  # fetched before, not yet checked
+                with open(target, "rb") as kept:
+                    for block in iter(lambda: kept.read(1 << 20), b""):
+                        made.update(block)
+                if made.hexdigest() == digest:
+                    done += size
+                    continue
+                made = hashlib.sha256()
+            with urllib.request.urlopen(SW_URL + name, timeout=60) as reply, open(part, "wb") as out:
+                for block in iter(lambda: reply.read(1 << 20), b""):
+                    out.write(block)
+                    made.update(block)
+                    done += len(block)
+                    if progress:
+                        progress(min(done / total, 1.0))
+        except OSError as problem:  # no network, or the host is down
+            part.unlink(missing_ok=True)
+            raise StemError("model", f"BS-RoFormer SW download failed: {problem}")
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        if made.hexdigest() != digest:
+            part.unlink(missing_ok=True)
+            raise StemError("model", f"BS-RoFormer SW {name} does not match its published hash")
+        if part.exists():
+            part.replace(target)
+    SW_CHECKED.touch()
+
+
+def demix(mix: np.ndarray, forward, chunk: int, overlap: int, step=None) -> np.ndarray:
+    """(stems, 2, n) from `mix` (2, n): `forward` splits (b, 2, chunk) into (b, stems, 2, chunk).
+    Windows of `chunk` frames, `overlap` of them over each point, crossfaded, with the
+    ends mirrored so the first and last sounds get as much context as the rest
+    (as in ZFTurbo's Music-Source-Separation-Training)."""
+    stride, length = chunk // overlap, mix.shape[1]
+    border = chunk - stride
+    mirrored = length > 2 * border
+    padded = np.pad(mix, ((0, 0), (border, border)), mode="reflect") if mirrored else mix
+    total = padded.shape[1]
+    starts = list(range(0, max(1, total - chunk + stride), stride))
+    fade = chunk // 10
+    window = np.ones(chunk, np.float32)
+    window[:fade], window[-fade:] = np.linspace(0, 1, fade), np.linspace(1, 0, fade)
+    out, weight = None, np.zeros(total, np.float32)
+    for done, start in enumerate(starts):
+        if step:
+            step(done / len(starts))
+        piece = padded[:, start:start + chunk]
+        n = piece.shape[1]
+        result = forward(np.pad(piece, ((0, 0), (0, chunk - n)))[None])[0]
+        if out is None:
+            out = np.zeros((result.shape[0], 2, total), np.float32)
+        here = window[:n].copy()
+        if start == 0:
+            here[:fade] = 1  # nothing earlier to blend with
+        if start + chunk >= total:
+            here[-min(fade, n):] = 1  # nothing later either
+        out[:, :, start:start + n] += result[:, :, :n] * here
+        weight[start:start + n] += here
+    out /= np.maximum(weight, 1e-8)
+    return out[:, :, border:border + length] if mirrored else out[:, :, :length]
+
+
+class RoformerEngine:
+    label = "BS-RoFormer SW, MLX (Apple GPU)"
+
+    def __init__(self, fetching=None):
+        fetch_sw(fetching)
+        import mlx.core as mx
+        from mlx_audio_separator.separator.models.roformer.loader import (
+            convert_torch_to_mlx_weights, create_bs_roformer_mlx)
+
+        mx.set_cache_limit(1 << 30)
+        config = json.loads((SW_DIR / "config.json").read_text())
+        model = create_bs_roformer_mlx(config)
+        # The file keeps PyTorch's weight names. Unconverted, none would load, and
+        # strict=False would hide that behind random weights.
+        weights = convert_torch_to_mlx_weights(mx.load(str(SW_DIR / "model.safetensors")))
+        model.load_weights(list(weights.items()), strict=True)
+        model.eval()
+        mx.eval(model.parameters())
+        self.model = model
+        self.chunk, self.overlap = config["audio"]["chunk_size"], config["inference"]["num_overlap"]
+        self.sources = list(config["training"]["instruments"])
+
+    def run(self, mix: np.ndarray, step, level=None) -> dict:
+        import mlx.core as mx
+
+        def forward(pieces):
+            out = self.model(mx.array(pieces))
+            mx.eval(out)
+            return np.array(out)
+
+        result = demix(np.ascontiguousarray(mix, dtype=np.float32), forward, self.chunk, self.overlap,
+                       lambda fraction: step(min(fraction, 0.98)))
+        mx.clear_cache()
+        return dict(zip(self.sources, result))
+
+
+def models() -> list:
+    """What this Mac can split with, and whether it is on disk yet."""
+    kind = default_engine()
+    sw = kind == "fake" or (kind == "mlx" and importlib.util.find_spec("mlx_audio_separator") is not None)
+    return [{"id": "htdemucs_6s", "available": True, "ready": True},
+            {"id": "bs-roformer-sw", "available": sw, "ready": kind == "fake" or sw_ready()}]
+
+
 class ToneEngine:
     """Test double: six quiet copies that sum to the input. Not a separator."""
     label = "TEST ENGINE, not real separation"
@@ -99,10 +242,17 @@ class ToneEngine:
         return {name: mix * ((i + 1) / 21) for i, name in enumerate(STEMS)}
 
 
-def load():
+def load(model=MODEL, fetching=None):
+    """The engine for `model`. `fetching(fraction)` hears about a first download."""
     paths.prepare_environment()
     kind = default_engine()
-    engine = {"mlx": MLXEngine, "torch": TorchEngine, "fake": ToneEngine}[kind]()
-    if kind != "fake":
-        paths.READY.touch()
+    if kind == "fake":
+        return ToneEngine()
+    if model == "bs-roformer-sw":
+        if kind != "mlx":
+            from .audio import StemError
+            raise StemError("model", "BS-RoFormer SW needs Apple silicon")
+        return RoformerEngine(fetching)
+    engine = {"mlx": MLXEngine, "torch": TorchEngine}[kind]()
+    paths.READY.touch()
     return engine

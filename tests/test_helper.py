@@ -237,7 +237,7 @@ def test_beats_cues_and_outputs(app, tmp_path):
     assert np.abs(x[spoken:spoken + 8000, 2]).max() > 0.1
 
     app.ask("save_settings", change={"routes": {"click": [1]}, "lang": "id", "device": "abc"})
-    assert app.ask("hello")["settings"] == {"lang": "id", "routes": {"click": [1]}, "device": "abc"}
+    assert app.ask("hello")["settings"] == {"lang": "id", "routes": {"click": [1]}, "device": "abc", "model": "htdemucs_6s"}
     assert app.ask("save_settings", change={"routes": {"tuba": [1]}}) == {"error": "bad_request"}
 
 
@@ -403,3 +403,69 @@ def test_recorded_cue_voice(app, tmp_path):
     assert again != name and not (folder / ".ssz-voices" / name).exists()  # the old take is gone
     assert "voice" not in app.ask("cue_voice", song="Voice", index=1, path="")["cues"][1]
     assert not list((folder / ".ssz-voices").glob("*.wav"))
+
+
+def test_demix_puts_windows_back_together():
+    from stemsplitterz.engine import demix
+    rng = np.random.default_rng(3)
+    gains = np.array([0.5, -1.0, 2.0])[:, None, None]
+    calls = []
+
+    def forward(pieces):  # a "model" with a known answer: three scaled copies
+        calls.append(pieces.shape)
+        return pieces[:, None] * gains[None]
+
+    for length in (300, 1000, 1500, 2600, 12345):  # shorter than, equal to and much longer than a window
+        mix = rng.normal(size=(2, length)).astype(np.float32)
+        steps = []
+        out = demix(mix, forward, 1000, 2, steps.append)
+        assert out.shape == (3, 2, length)
+        assert np.abs(out - mix[None] * gains).max() < 1e-4, length
+        assert steps[0] == 0 and steps == sorted(steps) and steps[-1] < 1
+    assert all(shape[1:] == (2, 1000) for shape in calls)
+
+
+def test_bs_roformer_download_is_checked(tmp_path, monkeypatch):
+    import hashlib
+    from stemsplitterz import engine
+    source = tmp_path / "host"
+    source.mkdir()
+    files = {"config.json": b"{}", "model.safetensors": bytes(range(256)) * 9000}
+    for name, data in files.items():
+        (source / name).write_bytes(data)
+    monkeypatch.setattr(engine, "SW_URL", source.as_uri() + "/")
+    monkeypatch.setattr(engine, "SW_DIR", tmp_path / "models")
+    monkeypatch.setattr(engine, "SW_CHECKED", tmp_path / "models" / ".checked")
+    monkeypatch.setattr(engine, "SW_FILES", {n: (len(d), hashlib.sha256(d).hexdigest()) for n, d in files.items()})
+    (source / "model.safetensors").write_bytes(b"tampered" + files["model.safetensors"][8:])
+    with pytest.raises(audio.StemError) as failed:
+        engine.fetch_sw()
+    assert failed.value.code == "model" and not engine.sw_ready()
+    assert not list((tmp_path / "models").glob("*.part")) and not (tmp_path / "models" / "model.safetensors").exists()
+
+    (source / "model.safetensors").write_bytes(files["model.safetensors"])
+    seen = []
+    engine.fetch_sw(seen.append)
+    assert engine.sw_ready() and seen[-1] == 1.0 and seen == sorted(seen)
+    assert (tmp_path / "models" / "model.safetensors").read_bytes() == files["model.safetensors"]
+    (source / "model.safetensors").unlink()
+    engine.fetch_sw()  # already there: nothing is fetched
+
+    monkeypatch.setattr(engine, "SW_URL", "http://127.0.0.1:9/")  # nothing listens there
+    (tmp_path / "models" / ".checked").unlink()
+    (tmp_path / "models" / "config.json").unlink()
+    with pytest.raises(audio.StemError) as failed:
+        engine.fetch_sw()
+    assert failed.value.code == "model"
+
+
+def test_choosing_the_splitting_model(app, tmp_path):
+    hello = app.ask("hello")
+    assert [m["id"] for m in hello["models"]] == ["htdemucs_6s", "bs-roformer-sw"]
+    assert hello["settings"]["model"] == "htdemucs_6s"
+    assert app.ask("save_settings", change={"model": "nonsense"}) == {"error": "bad_request"}
+    assert app.ask("save_settings", change={"model": "bs-roformer-sw"})["model"] == "bs-roformer-sw"
+    drum_loop(tmp_path / "Quality.wav", seconds=8)
+    assert app.split(tmp_path / "Quality.wav")["state"] == "done"
+    app.ask("save_settings", change={"model": "htdemucs_6s"})
+    assert app.ask("hello")["settings"]["model"] == "htdemucs_6s"

@@ -58,6 +58,7 @@ struct StartView: View {
                 Button { chooseSong(model) } label: { target }
                     .buttonStyle(.plain)
                 urlInput
+                if let best = model.highQuality { modelPicker(best) }
                 if let problem = model.problem { Warning(problem) }
                 if !model.songs.isEmpty { library }
             }
@@ -86,6 +87,34 @@ struct StartView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private func modelPicker(_ best: ModelOption) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(model.t("Model pemisah", "Splitting model")).font(.headline)
+            Picker(model.t("Model pemisah", "Splitting model"),
+                   selection: Binding(get: { model.splitModel }, set: { model.choose(splitModel: $0) })) {
+                Text(model.t("Standar (cepat)", "Standard (fast)")).tag("htdemucs_6s")
+                Text(model.t("Kualitas tinggi (BS-RoFormer SW)", "High quality (BS-RoFormer SW)")).tag("bs-roformer-sw")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 520)
+            Text(model.splitModel == "bs-roformer-sw" ? highQualityNote(best) : model.t(
+                "htdemucs_6s: cepat, dan bagian pertama sudah bisa didengar dalam beberapa detik.",
+                "htdemucs_6s: quick, and the first part can be heard within seconds."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func highQualityNote(_ best: ModelOption) -> String {
+        let fetch = best.ready ? "" : model.t(" Unduhan 700 MB saat pertama kali dipakai.", " Downloads 700 MB the first time.")
+        return model.t("Gitar, piano, drum, dan vokal lebih bersih, tetapi lebih lambat.", "Cleaner guitar, piano, drums and vocals, but slower.")
+            + fetch
+            + model.t(" Lisensi bobot model ini tidak diketahui, jadi pakai untuk keperluan pribadi saja.",
+                      " The licence of this model's weights is unknown, so keep it to personal use.")
     }
 
     private var target: some View {

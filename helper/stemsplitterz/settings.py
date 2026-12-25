@@ -1,7 +1,7 @@
-"""Choices that belong to this Mac, not to one song: language, audio device and outputs."""
+"""Choices that belong to this Mac, not to one song: language, audio device, outputs, splitting model."""
 import json
 
-from . import STEMS, paths
+from . import STEMS, engine, paths
 
 FILE = paths.SUPPORT / "settings.json"
 SOURCES = (*STEMS, "click", "cue")
@@ -23,10 +23,11 @@ def clean_routes(routes) -> dict:
 def load() -> dict:
     try:
         data = json.loads(FILE.read_text())
+        model = data.get("model")
         return {"lang": data.get("lang"), "routes": clean_routes(data.get("routes", {})),
-                "device": str(data.get("device") or "")}
+                "device": str(data.get("device") or ""), "model": model if model in engine.MODELS else engine.MODEL}
     except (OSError, ValueError, TypeError, AttributeError):
-        return {"lang": None, "routes": {}, "device": ""}
+        return {"lang": None, "routes": {}, "device": "", "model": engine.MODEL}
 
 
 def save(change: dict) -> dict:
@@ -37,6 +38,10 @@ def save(change: dict) -> dict:
         data["routes"] = clean_routes(change["routes"])
     if "device" in change:
         data["device"] = str(change["device"])[:256]
+    if "model" in change:
+        if change["model"] not in engine.MODELS:
+            raise ValueError("unknown model")
+        data["model"] = change["model"]
     FILE.parent.mkdir(parents=True, exist_ok=True)
     part = FILE.with_suffix(".part")
     part.write_text(json.dumps(data))
