@@ -175,10 +175,10 @@ def test_split_and_mix(app, tmp_path):
     assert {p.name for p in folder.glob("*.wav")} == {f"{s}.wav" for s in STEMS}
     total = sum(sf.read(str(folder / f"{s}.wav"))[0] for s in STEMS)
     assert np.abs(total - sf.read(str(src))[0]).max() < 1e-3
-    assert song["seconds"] == 3 and [len(p) for p in song["peaks"]] == [800] * 6 + [0] and not song["kick"]
+    assert song["seconds"] == 3 and [len(p) for p in song["peaks"]] == [800] * 6 + [0, 0] and not song["kick"] and not song["lead"]
     assert app.ask("songs")[0]["song"] == job["song"]
     files = app.ask("practice", song=job["song"], speed=100, key=0)["files"]
-    assert files == [str(folder / f"{s}.wav") for s in STEMS] + [""]  # no kick of its own yet
+    assert files == [str(folder / f"{s}.wav") for s in STEMS] + ["", ""]  # no kick or lead of its own yet
 
     mix = dict(song=job["song"], click=0, cue=0, speed=100, key=0, routes={}, lang="en")
     made = app.ask("save_mix", gains=[1, 1, 0, 1, 1, 1], **mix)
@@ -245,7 +245,7 @@ def test_beats_cues_and_outputs(app, tmp_path):
 
     app.ask("save_settings", change={"routes": {"click": [1]}, "lang": "id", "device": "abc"})
     assert app.ask("hello")["settings"] == {"lang": "id", "routes": {"click": [1]}, "device": "abc",
-                                            "model": "htdemucs_6s", "kick": False}
+                                            "model": "htdemucs_6s", "kick": False, "lead": False}
     assert app.ask("save_settings", change={"routes": {"tuba": [1]}}) == {"error": "bad_request"}
 
 
@@ -273,7 +273,7 @@ def test_chords_speed_and_key(app, tmp_path):
 
     while (state := app.ask("practice", song="Akor", speed=75, key=2))["state"] == "working":
         time.sleep(0.1)
-    assert state["state"] == "ready" and len(state["files"]) == 7
+    assert state["state"] == "ready" and len(state["files"]) == 8
     slow = [sf.read(f)[0] for f in state["files"] if f]  # "" for the kick this song has not got
     assert all(abs(len(x) - len(song) * 2 * RATE / 0.75) < 50 for x in slow)
     piece = sum(x[:, 0] for x in slow[1:])[int(0.8 * RATE):int(2.4 * RATE)]
@@ -606,35 +606,60 @@ def test_split_guitar_in_the_studio(app, tmp_path):
     while slow["state"] == "working":
         time.sleep(0.2)
         slow = app.ask("practice", song="Riff", speed=90, key=0)
-    assert slow["parts"] == {}
-    sf.write(str(folder / "guitar.wav"), guitars(seconds=12)[0].T, RATE, subtype="PCM_24")  # a real guitar picture
+    assert slow["files"][7] == ""
+    whole = guitars(seconds=12)[0].T
+    sf.write(str(folder / "guitar.wav"), whole, RATE, subtype="PCM_24")  # a real guitar picture
+    whole = sf.read(str(folder / "guitar.wav"), dtype="float32")[0]
+
+    # By the stereo mix: lead.wav is the lead, guitar.wav the rhythm; they add back up to the guitar.
     job = split_guitar(app, "Riff", "stereo")
     found = job["result"]
     assert job["state"] == "done" and found["suitable"] and found["method"] == "stereo"
-    assert (folder / "guitar-lead.wav").is_file() and (folder / "guitar-rhythm.wav").is_file()
-    assert app.ask("song", song="Riff")["guitar_split"] == found
+    lead, rhythm = (sf.read(str(folder / f"{n}.wav"), dtype="float32")[0] for n in ("lead", "guitar"))
+    assert np.abs(lead + rhythm - whole).max() < 1e-4
+    song = app.ask("song", song="Riff")
+    assert song["guitar_split"] == found and song["lead"] and len(song["peaks"][7]) == 800
     now = app.ask("practice", song="Riff", speed=100, key=0)
-    assert set(now["parts"]) == {"lead", "rhythm"} and len(now["files"]) == 7
+    assert now["files"][7].endswith("lead.wav") and now["files"][3].endswith("guitar.wav")
     slow = app.ask("practice", song="Riff", speed=90, key=0)
     started = time.time()
-    while slow["state"] != "ready" and time.time() - started < 60:  # the parts are rendered now, not stuck
+    while slow["state"] != "ready" and time.time() - started < 60:  # rendered anew, not the old ones
         time.sleep(0.2)
         slow = app.ask("practice", song="Riff", speed=90, key=0)
-    assert set(slow["parts"]) == {"lead", "rhythm"}
-    assert sf.info(slow["parts"]["lead"]).frames > sf.info(now["parts"]["lead"]).frames  # slower, so longer
+    assert slow["files"][7] and sf.info(slow["files"][7]).frames > sf.info(now["files"][7]).frames
 
-    # Split again with the model: new files, and speed renders of the old split are not reused.
+    # Split again, with the model: from the whole guitar again, not the last rhythm.
     job = split_guitar(app, "Riff", "model")
     assert job["state"] == "done" and job["result"]["method"] == "model"
-    lead, stem = sf.read(str(folder / "guitar-lead.wav"))[0], sf.read(str(folder / "guitar.wav"))[0]
-    assert np.abs(lead - 0.3 * stem).max() < 1e-3  # the test double's answer
-    again = app.ask("practice", song="Riff", speed=90, key=0)
-    assert again["state"] == "working" or again["parts"]["lead"] != slow["parts"]["lead"]
+    lead, rhythm = (sf.read(str(folder / f"{n}.wav"), dtype="float32")[0] for n in ("lead", "guitar"))
+    assert np.abs(lead - 0.3 * whole).max() < 1e-3 and np.abs(lead + rhythm - whole).max() < 1e-4
+
+    # A song split with the old Both/Lead/Rhythm switch: its two files become the two stems.
+    (folder / "lead.wav").replace(folder / "guitar-lead.wav")
+    sf.write(str(folder / "guitar-rhythm.wav"), rhythm, RATE, subtype="PCM_24")
+    sf.write(str(folder / "guitar.wav"), whole, RATE, subtype="PCM_24")
+    song = app.ask("song", song="Riff")
+    assert song["lead"] and not (folder / "guitar-lead.wav").exists() and not (folder / "guitar-rhythm.wav").exists()
+    assert np.abs(sf.read(str(folder / "guitar.wav"), dtype="float32")[0] - rhythm).max() < 1e-4
 
     assert app.ask("split_guitar", song="Riff", by="nonsense") == {"error": "bad_request"}
-    sf.write(str(folder / "guitar.wav"), np.zeros((RATE, 2)), RATE)
-    assert app.ask("split_guitar", song="Riff", by="stereo") == {"error": "empty"}
 
+    # With the setting on, a new song gets its lead by itself, after it is finished.
+    assert app.ask("save_settings", change={"lead": True})["lead"] is True
+    drum_loop(tmp_path / "Solo.wav", seconds=8)
+    assert app.split(tmp_path / "Solo.wav")["state"] == "done"
+    assert app.ask("guitar_status", song="Solo")["state"] in ("working", "done")  # already started
+    job = app.ask("guitar_status", song="Solo")
+    while job["state"] == "working":
+        time.sleep(0.05)
+        job = app.ask("guitar_status", song="Solo")
+    assert job["state"] == "done" and job["result"]["method"] == "model" and (ROOT / "out" / "Solo" / "lead.wav").is_file()
+    app.ask("save_settings", change={"lead": False})
+
+    silent = ROOT / "out" / "Solo"
+    (silent / "lead.wav").unlink()
+    sf.write(str(silent / "guitar.wav"), np.zeros((RATE, 2)), RATE)
+    assert app.ask("split_guitar", song="Solo", by="stereo") == {"error": "empty"}
 
 def test_kick_is_split_off_the_drums(app, tmp_path):
     def wait_kick(song):
@@ -650,7 +675,7 @@ def test_kick_is_split_off_the_drums(app, tmp_path):
     old = ROOT / "out" / "Old"
     assert not (old / "kick.wav").exists() and app.ask("kick_status", song="Old")["state"] == "none"
     files = app.ask("practice", song="Old", speed=100, key=0)["files"]
-    assert len(files) == 7 and files[6] == ""  # the engine's seventh slot stays silent
+    assert len(files) == 8 and files[6:] == ["", ""]  # the engine's kick and lead slots stay silent
     whole = sf.read(str(old / "drums.wav"), dtype="float32")[0]
 
     # An older song gets its kick on request: kick + drums add back up to the old drums.
@@ -659,7 +684,7 @@ def test_kick_is_split_off_the_drums(app, tmp_path):
     kick, kit = (sf.read(str(old / f"{n}.wav"), dtype="float32")[0] for n in ("kick", "drums"))
     assert np.abs(kick + kit - whole).max() < 1e-4 and np.abs(kick - 0.4 * whole).max() < 1e-4  # the test double's kick
     song = app.ask("song", song="Old")
-    assert song["kick"] and len(song["peaks"]) == 7 and len(song["peaks"][6]) == 800
+    assert song["kick"] and len(song["peaks"]) == 8 and len(song["peaks"][6]) == 800
     assert app.ask("split_kick", song="Old")["state"] == "done"  # never split twice
     assert np.abs(sf.read(str(old / "drums.wav"), dtype="float32")[0] - kit).max() == 0
     files = app.ask("practice", song="Old", speed=100, key=0)["files"]
@@ -673,7 +698,7 @@ def test_kick_is_split_off_the_drums(app, tmp_path):
     beat = app.ask("edit", song="Old", action="detect_beats")  # still found in the whole kit
     assert abs(beat["bpm"] - 120) < 1
 
-    made = app.ask("save_mix", song="Old", gains=[0, 0, 0, 0, 0, 0, 1], click=0, cue=0, speed=100, key=0,
+    made = app.ask("save_mix", song="Old", gains=[0, 0, 0, 0, 0, 0, 1, 0], click=0, cue=0, speed=100, key=0,
                    routes={"kick": [3, 4]}, lang="en")
     mix = sf.read(str(old / made))[0]
     assert mix.shape[1] == 4 and np.abs(mix[:, :2]).max() == 0 and np.abs(mix[:, 2:]).max() > 0.01  # kick alone, on 3-4

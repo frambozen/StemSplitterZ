@@ -36,18 +36,10 @@ struct GuitarPartsView: View {
 
     var body: some View {
         SideSection(title: model.t("Gitar melodi dan ritem", "Guitar lead and rhythm")) {
-            if let found = model.song?.guitarSplit {
-                Picker(model.t("Trek gitar memutar", "The Guitar track plays"),
-                       selection: Binding(get: { model.guitarPart }, set: { model.choose(guitarPart: $0) })) {
-                    Text(model.t("Keduanya", "Both")).tag("both")
-                    Text("Lead").tag("lead")
-                    Text(model.t("Ritem", "Rhythm")).tag("rhythm")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+            if let found = model.song?.guitarSplit, model.song?.lead == true {
                 Text(found.suitable
-                     ? model.t("Lead untuk mempelajari solo; Ritem untuk memainkannya sendiri di atas iringan.",
-                               "Lead to learn the solo; Rhythm to play it yourself over the backing.")
+                     ? model.t("Gitar melodi dan ritem kini dua trek. Solo trek melodi untuk mempelajari solo; bisukan untuk memainkannya sendiri.",
+                               "Lead and rhythm guitar are two tracks now. Solo the lead to learn it; mute it to play it yourself.")
                        + (found.method == "model" ? model.t(" Dipisahkan dengan model AI.", " Split with the AI model.")
                                                   : model.t(" Dipisahkan menurut stereo.", " Split by the stereo mix."))
                      : model.guitarWarning(found))

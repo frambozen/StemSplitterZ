@@ -16,6 +16,7 @@ struct Settings: Decodable {
     let device: String
     let model: String?
     let kick: Bool?
+    let lead: Bool?
 }
 
 /// A splitting model: whether this Mac can run it, and whether it is downloaded yet.
@@ -58,8 +59,10 @@ struct Song: Decodable {
     let folder: String
     let seconds: Double
     var peaks: [[Double]]
-    /// The kick has been split off the drums: seven stems.
+    /// The kick has been split off the drums.
     var kick: Bool = false
+    /// The lead has been split off the guitar, which is now the rhythm.
+    var lead: Bool = false
     /// How the guitar stem split into lead and rhythm, once it has been.
     var guitarSplit: GuitarSplit? = nil
 }
@@ -176,8 +179,6 @@ struct PracticeReply: Decodable {
     let state: String
     let progress: Double
     let files: [String]
-    /// "lead" and "rhythm" guitar files, once the guitar has been split.
-    let parts: [String: String]?
 }
 
 struct Practice: Equatable {
@@ -193,23 +194,24 @@ struct Device: Identifiable, Equatable {
     var id: String { uid }
 }
 
-/// The nine things that can be sent to an output. The order matches engine.c: the six stems the
-/// splitting models make, then the kick, split off the drums afterwards.
+/// The ten things that can be sent to an output. The order matches engine.c: the six stems the
+/// splitting models make, then the kick and the lead guitar, split off the drums and the guitar.
 enum Source: Int, CaseIterable, Identifiable {
-    case drums, bass, vocals, guitar, piano, other, kick, click, cue
+    case drums, bass, vocals, guitar, piano, other, kick, lead, click, cue
 
     /// In the engine's (and the helper's) order.
-    static let stems: [Source] = [.drums, .bass, .vocals, .guitar, .piano, .other, .kick]
-    /// As the tracks are shown: the kick just above the drums.
-    static let lanes: [Source] = [.kick, .drums, .bass, .vocals, .guitar, .piano, .other]
+    static let stems: [Source] = [.drums, .bass, .vocals, .guitar, .piano, .other, .kick, .lead]
+    /// As the tracks are shown: the kick just above the drums, the lead just above the guitar.
+    static let lanes: [Source] = [.kick, .drums, .bass, .vocals, .lead, .guitar, .piano, .other]
     var id: Int { rawValue }
     var code: String { String(describing: self) }
-    var isStem: Bool { rawValue < 7 }
+    var isStem: Bool { rawValue < 8 }
 
     var color: Color {
         switch self {
         case .drums: return Color(red: 0.86, green: 0.29, blue: 0.20)
         case .kick: return Color(red: 0.62, green: 0.16, blue: 0.13)
+        case .lead: return Color(red: 0.93, green: 0.66, blue: 0.13)
         case .bass: return Color(red: 0.25, green: 0.45, blue: 0.85)
         case .vocals: return Color(red: 0.82, green: 0.25, blue: 0.54)
         case .guitar: return Color(red: 0.76, green: 0.51, blue: 0.06)

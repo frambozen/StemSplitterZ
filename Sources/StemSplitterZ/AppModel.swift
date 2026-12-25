@@ -52,6 +52,8 @@ final class AppModel: ObservableObject {
     @Published var splitModel = "htdemucs_6s"
     /// Split the kick off the drums after each song.
     @Published var kickOn = false
+    /// Split the lead off the guitar after each song.
+    @Published var leadOn = false
     @Published var splittingKick = false
     @Published var problem: String?
     @Published var note = ""
@@ -72,7 +74,6 @@ final class AppModel: ObservableObject {
     @Published var gridOn = true
     @Published var sidebarOn = true
     /// Which guitar the Guitar track plays: "both", "lead" or "rhythm".
-    @Published var guitarPart = "both"
     @Published var splittingGuitar = false
     /// How the next guitar split is made: "model" (the lead guitar model) or "stereo" (by the mix).
     @Published var guitarBy = "model"
@@ -96,7 +97,6 @@ final class AppModel: ObservableObject {
     @Published var routes: [String: [Int]] = [:]
 
     private var files: [String] = []
-    private var parts: [String: String] = [:]
     private var family = 0
     private var opened: URL?
     private var voices: [String: String] = [:]
@@ -134,6 +134,7 @@ final class AppModel: ObservableObject {
                 deviceChoice = hello.settings.device
                 splitModel = hello.settings.model ?? splitModel
                 kickOn = hello.settings.kick ?? false
+                leadOn = hello.settings.lead ?? false
                 songs = try await helper.ask("songs")
                 screen = .start
                 if let opened { split(opened) }
@@ -254,7 +255,7 @@ final class AppModel: ObservableObject {
             wave = nil
             zoomToFit()
             line = Line()
-            files = new.files + [""] // the stream plays the whole kit in the drums; no kick yet
+            files = new.files + ["", ""] // the stream plays the whole kit and guitar; no kick or lead yet
             practice = Practice()
             wanted = Practice()
             loop = nil
@@ -277,7 +278,6 @@ final class AppModel: ObservableObject {
         self.song = song
         self.line = line
         files = ready.files
-        parts = ready.parts ?? [:]
         preview = false
         readyCells = []
         rebuild()
@@ -286,6 +286,7 @@ final class AppModel: ObservableObject {
         loadVoices()
         loadWave(name)
         watchKick(name)
+        watchLead(name)
         if let fresh: Hello = try? await helper.ask("hello") { hello = fresh } // a model may be downloaded now
     }
 
@@ -343,8 +344,6 @@ final class AppModel: ObservableObject {
         wave = nil
         zoomToFit()
         files = ready.files
-        parts = ready.parts ?? [:]
-        guitarPart = "both"
         practice = Practice()
         wanted = Practice()
         loop = nil
@@ -356,6 +355,7 @@ final class AppModel: ObservableObject {
         loadVoices()
         loadWave(name)
         watchKick(name)
+        watchLead(name)
         // A name field must not swallow the space bar when the window appears.
         try? await Task.sleep(nanoseconds: 200_000_000)
         NSApp.keyWindow?.makeFirstResponder(nil)
@@ -365,11 +365,9 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     private func rebuild() -> Bool {
-        guard song != nil, files.count == 7 else { return false }
+        guard song != nil, files.count == 8 else { return false }
         let spoken = line.cues.compactMap { cue in voices[voiceKey(cue)].map { (cue.t, $0) } }
-        var playing = files
-        if guitarPart != "both", let part = parts[guitarPart] { playing[Source.guitar.rawValue] = part }
-        if !player.use(files: playing, speed: practice.speed, line: line, voices: spoken, loop: loop, family: family) {
+        if !player.use(files: files, speed: practice.speed, line: line, voices: spoken, loop: loop, family: family) {
             if !preview && screen != .splitting { problem = message(Helper.Failure(code: "not_found")) }
             return false
         }
@@ -575,7 +573,6 @@ final class AppModel: ObservableObject {
                     let view: Line = try await helper.ask("view", ["song": song.song, "key": goal.key])
                     try Task.checkCancellation()
                     files = reply.files
-                    parts = reply.parts ?? [:]
                     family += 1 // other audio: a short crossfade, not a cut
                     practice = goal
                     line = view
@@ -631,39 +628,35 @@ final class AppModel: ObservableObject {
     /// The lead guitar model, when this Mac can run it.
     var leadModel: ModelOption? { hello?.models.first { $0.id == "lead-rhythm" && $0.available } }
 
-    /// Splits the guitar stem into lead and rhythm, the way `guitarBy` says.
+    /// How far the lead split of the open song is, while it runs.
+    @Published var leadProgress: (stage: String, progress: Double)?
+
+    /// The Lead guitar track shows once the song has a lead, while one is split off, and,
+    /// with the setting on, from the start, empty.
+    var showsLead: Bool { song?.lead == true || splittingGuitar || (leadOn && leadModel != nil) }
+
+    /// What the empty Lead guitar track says until the lead is apart.
+    var leadWaiting: String {
+        if preview { return t("Gitar melodi dipisahkan setelah lagu selesai dipisahkan.", "The lead is split off after the song is split.") }
+        guard let now = leadProgress else { return t("Gitar melodi masih di dalam Gitar.", "The lead is still in the guitar.") }
+        return (now.stage == "fetching" ? t("Mengunduh model gitar melodi/ritem (sekali saja)… ", "Downloading the lead/rhythm model (only once)… ")
+                                        : t("Memisahkan gitar melodi dan ritem… ", "Splitting the guitar into lead and rhythm… "))
+            + "\(Int(now.progress * 100))%"
+    }
+
+    func choose(lead on: Bool) {
+        leadOn = on
+        saveSettings(["lead": on])
+    }
+
+    /// Splits the guitar stem into lead and rhythm the way `guitarBy` says: first time, or again.
     func splitGuitar() {
         guard let song, !preview, !splittingGuitar else { return }
         let by = leadModel == nil ? "stereo" : guitarBy
-        splittingGuitar = true
-        note = t("Memisahkan gitar melodi dan ritem…", "Splitting the guitar into lead and rhythm…")
         Task {
-            defer { splittingGuitar = false }
             do {
-                var job: GuitarJob = try await helper.ask("split_guitar", ["song": song.song, "by": by])
-                while job.state == "working" {
-                    note = (job.stage == "fetching"
-                            ? t("Mengunduh model gitar melodi/ritem (sekali saja)… ", "Downloading the lead/rhythm model (only once)… ")
-                            : t("Memisahkan gitar melodi dan ritem… ", "Splitting the guitar into lead and rhythm… "))
-                        + "\(Int(job.progress * 100))%"
-                    try await Task.sleep(nanoseconds: 300_000_000)
-                    job = try await helper.ask("guitar_status", ["song": song.song])
-                }
-                if let error = job.error { throw Helper.Failure(code: error) }
-                guard let found = job.result, self.song?.song == song.song else { return }
-                if let fresh: Hello = try? await helper.ask("hello") { hello = fresh } // the model may be downloaded now
-                self.song?.guitarSplit = found
-                note = found.suitable ? t("Gitar melodi dan ritem siap.", "Lead and rhythm guitar are ready.") : guitarWarning(found)
-                // At normal speed the parts are ready now; at another speed or key they are rendered first.
-                let reply: PracticeReply = try await helper.ask(
-                    "practice", ["song": song.song, "speed": practice.speed, "key": practice.key])
-                if reply.state == "ready" {
-                    parts = reply.parts ?? [:]
-                    rebuild()
-                } else {
-                    practiceTask?.cancel()
-                    practiceTask = Task { await prepare(practice) }
-                }
+                let _: GuitarJob = try await helper.ask("split_guitar", ["song": song.song, "by": by])
+                watchLead(song.song, again: song.lead)
             } catch let failure as Helper.Failure where failure.code == "empty" {
                 problem = t("Stem gitar lagu ini kosong, jadi tidak ada yang bisa dipisahkan.",
                             "This song's guitar stem is silent, so there is nothing to split.")
@@ -673,10 +666,80 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func choose(guitarPart part: String) {
-        guitarPart = part
-        family += 1 // other audio: a short crossfade, not a cut
-        rebuild()
+    /// Follows the lead being split off this song's guitar, and takes it in when it is ready.
+    /// `again`: the song had a lead already, and is being split anew.
+    private func watchLead(_ name: String, again: Bool = false) {
+        guard again || song?.lead == false else { return }
+        Task {
+            var job: GuitarJob
+            do { job = try await helper.ask("guitar_status", ["song": name]) } catch { return }
+            // Not started, or cut short when the app was quit: with the setting on, it starts now.
+            if !again && job.state != "working" && job.state != "done" && leadOn && leadModel != nil && song?.lead == false {
+                guard let started: GuitarJob = try? await helper.ask("split_guitar", ["song": name, "by": "model"]) else { return }
+                job = started
+            }
+            if job.state == "done" && !again { return await adoptLead(name, again: false) } // finished while closed
+            guard job.state == "working" else { return }
+            splittingGuitar = true
+            defer {
+                splittingGuitar = false
+                leadProgress = nil
+            }
+            while job.state == "working" {
+                guard song?.song == name else { return }
+                leadProgress = (job.stage, job.progress)
+                note = leadWaiting
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard let next: GuitarJob = try? await helper.ask("guitar_status", ["song": name]) else { return }
+                job = next
+            }
+            guard song?.song == name else { return }
+            if job.state == "failed" {
+                note = message(Helper.Failure(code: job.error ?? "internal"))
+                return
+            }
+            await adoptLead(name, again: again)
+        }
+    }
+
+    /// The song now has the lead as a stem of its own, and the guitar is the rhythm. The first time,
+    /// the lead inherits the guitar's level, mute, solo and output, and takes over with no gap.
+    private func adoptLead(_ name: String, again: Bool) async {
+        guard let fresh: Song = try? await helper.ask("song", ["song": name]), fresh.lead,
+              let ready: PracticeReply = try? await helper.ask(
+                "practice", ["song": name, "speed": practice.speed, "key": practice.key]),
+              song?.song == name else { return }
+        if !again {
+            levels[.lead] = levels[.guitar] ?? 1
+            if muted.contains(.guitar) { muted.insert(.lead) }
+            if soloed.contains(.guitar) { soloed.insert(.lead) }
+            if routes[Source.lead.code] == nil, let guitar = routes[Source.guitar.code] {
+                var new = routes
+                new[Source.lead.code] = guitar
+                setRoutes(new)
+            }
+            applyLevels()
+            applyRoute(.lead)
+        }
+        song?.lead = true
+        song?.guitarSplit = fresh.guitarSplit
+        song?.peaks = fresh.peaks
+        wave = nil
+        loadWave(name)
+        if let fresher: Hello = try? await helper.ask("hello") { hello = fresher } // the model may be downloaded now
+        if let found = fresh.guitarSplit, !found.suitable {
+            note = guitarWarning(found)
+        } else {
+            note = t("Gitar melodi dan ritem kini terpisah.", "Lead and rhythm guitar are now apart.")
+        }
+        if again { family += 1 } // other audio after a new split: a short crossfade, not a cut
+        if ready.state == "ready" {
+            files = ready.files
+            rebuild() // the first time, the same family: lead + rhythm take over with no gap
+        } else {
+            practiceTask?.cancel()
+            practiceTask = Task { await prepare(practice) } // another speed or key: rendered first
+        }
     }
 
     /// Why a lead/rhythm split is unlikely to work well on this song.
@@ -1043,7 +1106,6 @@ final class AppModel: ObservableObject {
         note = t("Kick sudah terpisah dari drum.", "The kick is now apart from the drums.")
         if ready.state == "ready" {
             files = ready.files
-            parts = ready.parts ?? [:]
             rebuild() // the same family: kick + drums take over from the whole kit with no gap
         } else {
             practiceTask?.cancel()
@@ -1096,9 +1158,10 @@ final class AppModel: ObservableObject {
         switch source {
         case .drums: return t("Drum", "Drums")
         case .kick: return "Kick"
+        case .lead: return t("Gitar melodi", "Lead guitar")
         case .bass: return "Bass"
         case .vocals: return t("Vokal", "Vocals")
-        case .guitar: return t("Gitar", "Guitar")
+        case .guitar: return song?.lead == true ? t("Gitar ritem", "Rhythm guitar") : t("Gitar", "Guitar")
         case .piano: return "Piano"
         case .other: return t("Lainnya", "Other")
         case .click: return t("Metronom", "Metronome")

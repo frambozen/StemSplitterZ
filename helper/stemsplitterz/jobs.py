@@ -43,6 +43,7 @@ class Studio:
         self.guitar_jobs = {}  # song: {"state", "stage", "progress", "error", "result"}
         self.kick_model = None
         self.kick_jobs = {}  # song: {"state", "stage", "progress", "error"}
+        self.meta_lock = threading.RLock()  # the kick and the lead split may both update a song's peaks
         self.timeline_lock = threading.Lock()
         self.practice = Practice(paths.CACHE)
         shutil.rmtree(paths.PREVIEW, ignore_errors=True)  # left by an earlier run
@@ -201,11 +202,14 @@ class Studio:
         job["song"] = self._save(job["name"], run.stems(), step)
         # The kick job starts before the song is called done, so whoever asks right after
         # "done" finds it already working; it runs in the background, the song is ready without it.
-        if settings.load()["kick"] and self.kick_possible():
-            try:
-                self.split_kick(job["song"])
-            except audio.StemError:
-                pass  # silent drums: nothing to split
+        chosen = settings.load()
+        for wanted, possible, start in ((chosen["kick"], self.kick_possible, self.split_kick),
+                                        (chosen["lead"], self.lead_possible, lambda song: self.split_guitar(song, "model"))):
+            if wanted and possible():
+                try:
+                    start(job["song"])
+                except audio.StemError:
+                    pass  # a silent drum or guitar stem: nothing to split
         job.update(progress=1.0, state="done")
 
     def _save(self, name, stems, step) -> str:
@@ -246,7 +250,24 @@ class Studio:
         if not song or song != Path(song).name or song.startswith(".") \
                 or not (folder / META).is_file():
             raise KeyError(song)
+        old_lead, old_rhythm = folder / "guitar-lead.wav", folder / "guitar-rhythm.wav"
+        if old_lead.is_file() and old_rhythm.is_file() and not (folder / "lead.wav").exists():
+            with self.meta_lock:  # requests come on several threads; only one renames
+                if old_lead.is_file() and not (folder / "lead.wav").exists():
+                    # Split before lead and rhythm were stems of their own: the same two files, renamed.
+                    old_lead.replace(folder / "lead.wav")
+                    old_rhythm.replace(folder / "guitar.wav")
+                    self._set_peaks(folder, ("lead", "guitar"))
         return folder
+
+    def _set_peaks(self, folder, stems):
+        """The saved waveform of `stems` again, from their files."""
+        with self.meta_lock:
+            meta = json.loads((folder / META).read_text())
+            for stem in stems:
+                meta["peaks"][stem] = audio.peaks(sf.read(str(folder / f"{stem}.wav"), dtype="float32", always_2d=True)[0].T)
+            (folder / f"{META}.part").write_text(json.dumps(meta))
+            (folder / f"{META}.part").replace(folder / META)
 
     def songs(self) -> list:
         found = []
@@ -268,19 +289,26 @@ class Studio:
         """The report of an earlier lead/rhythm split, or None."""
         folder = self.folder(song)
         try:
-            if all((folder / f"{p}.wav").is_file() for p in ("guitar-lead", "guitar-rhythm")):
+            if (folder / "lead.wav").is_file():
                 return json.loads((folder / GUITAR).read_text())
         except (OSError, ValueError):
             pass
         return None
 
+    @staticmethod
+    def lead_possible() -> bool:
+        return any(m["id"] == "lead-rhythm" and m["available"] for m in engine.models())
+
     def split_guitar(self, song: str, by: str = "stereo") -> dict:
         """Starts splitting the guitar stem into lead and rhythm, by "stereo" (the mix) or by "model"
-        (the lead guitar model); `guitar_status` follows it. Two more files go beside the stems."""
+        (the lead guitar model); `guitar_status` follows it. Afterwards lead.wav is the lead and
+        guitar.wav the rhythm, which add back up to the whole guitar."""
         if by not in ("stereo", "model"):
             raise ValueError("unknown method")
         folder = self.folder(song)
         stem = sf.read(str(folder / "guitar.wav"), dtype="float32", always_2d=True)[0].T
+        if (folder / "lead.wav").is_file():  # split again: from the whole guitar, not the last rhythm
+            stem = stem + sf.read(str(folder / "lead.wav"), dtype="float32", always_2d=True)[0].T
         if np.abs(stem).max() < 1e-4:
             raise audio.StemError("empty")  # this song's guitar stem is silent
         with self.lock:
@@ -315,11 +343,14 @@ class Studio:
                 rhythm = stem - lead
                 found = {"suitable": True, "reason": "", "wide": 0.0, "middle": 0.0, "side": 0.0}
             found["method"] = by
-            for name, part in (("guitar-lead", lead), ("guitar-rhythm", rhythm)):
-                part_file = folder / f".{name}.part.wav"
-                audio.write(part_file, part)
-                part_file.replace(folder / f"{name}.wav")
+            for name, part in (("lead", lead), ("guitar", rhythm)):
+                # Float: a part may peak past full scale where the whole guitar did not; 24 bits would clip it.
+                audio.write(folder / f".{name}.part.wav", part, "FLOAT")
             (folder / GUITAR).write_text(json.dumps(found))
+            # The lead first: a crash before the guitar is replaced leaves the lead twice, never none.
+            (folder / ".lead.part.wav").replace(folder / "lead.wav")
+            (folder / ".guitar.part.wav").replace(folder / "guitar.wav")
+            self._set_peaks(folder, ("lead", "guitar"))
             job.update(state="done", progress=1.0, result=found)
         except audio.StemError as problem:
             log.warning("Guitar split failed (%s): %s", problem.code, problem)
@@ -371,14 +402,12 @@ class Studio:
                 kick = self.kick_model.kick(stem, lambda f: job.update(progress=round(float(f), 4)))
             kit = stem - kick
             for name, part in (("kick", kick), ("drums", kit)):
-                audio.write(folder / f".{name}.part.wav", part)
-            meta = json.loads((folder / META).read_text())
-            meta["peaks"] |= {"kick": audio.peaks(kick), "drums": audio.peaks(kit)}
-            (folder / f"{META}.part").write_text(json.dumps(meta))
+                # Float: a part may peak past full scale where the whole kit did not; 24 bits would clip it.
+                audio.write(folder / f".{name}.part.wav", part, "FLOAT")
             # The kick first: a crash before the drums are replaced leaves a kick twice, never none.
             (folder / ".kick.part.wav").replace(folder / "kick.wav")
             (folder / ".drums.part.wav").replace(folder / "drums.wav")
-            (folder / f"{META}.part").replace(folder / META)
+            self._set_peaks(folder, ("kick", "drums"))
             job.update(state="done", progress=1.0)
         except audio.StemError as problem:
             log.warning("Kick split failed (%s): %s", problem.code, problem)
@@ -535,6 +564,8 @@ class Studio:
                 parts["rest"] = parts["rest"] + data if "rest" in parts else data
         if (folder / "kick.wav").is_file():  # beats are found in the whole kit
             parts["drums"] = parts["drums"] + sf.read(str(folder / "kick.wav"), dtype="float32", always_2d=True)[0].mean(1)
+        if (folder / "lead.wav").is_file():  # and chords in the whole guitar
+            parts["rest"] = parts["rest"] + sf.read(str(folder / "lead.wav"), dtype="float32", always_2d=True)[0].mean(1)
         return parts
 
     def pcm(self, song: str, start: int, count: int, speed: int = 100, key: int = 0) -> bytes:

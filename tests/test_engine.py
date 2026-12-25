@@ -38,7 +38,7 @@ def build():
 
 
 lib = build()
-KICK, CLICK, CUE = 6, 7, 8
+KICK, LEAD, CLICK, CUE = 6, 7, 8, 9
 BEATS = np.arange(0.5, 29.5, 60 / BPM)
 
 
@@ -68,7 +68,8 @@ class Player:
         s = lib.ssz_song_new(speed)
         lib.ssz_song_family(s, family)
         for i, f in enumerate(stems):
-            assert lib.ssz_song_stem(s, i, str(f).encode()) == 0
+            if str(f):  # "" leaves the slot silent, as the app does for a stem a song has not got
+                assert lib.ssz_song_stem(s, i, str(f).encode()) == 0
         lib.ssz_song_beats(s, (C.c_double * len(BEATS))(*BEATS), len(BEATS), 0, 4)
         for t in cues:
             assert lib.ssz_song_cue(s, t, str(TMP / "word.wav").encode()) == 0
@@ -80,7 +81,7 @@ class Player:
         return lambda *a: getattr(lib, "ssz_" + name)(self.e, *a)
 
     def only(self, *sources):
-        for i in range(9):
+        for i in range(10):
             lib.ssz_set_on(self.e, i, i in sources)
         self.run(0.2)
 
@@ -352,3 +353,26 @@ def test_kick_becomes_its_own_stem_without_a_dip():
     lib.ssz_set_level(p.e, KICK, 0.5)
     p.only(0, KICK)
     assert np.allclose(p.run(0.3)[0][-1000:], 0.25, atol=1e-4)  # its own level
+
+
+def test_lead_guitar_becomes_its_own_stem_without_a_dip():
+    """The same as the kick, for the guitar: lead and rhythm take over from the whole guitar."""
+    folder = TMP / "lead"
+    folder.mkdir(exist_ok=True)
+    n = 30 * RATE
+    whole, lead, rhythm = (folder / f"{name}.wav" for name in ("whole", "lead", "rhythm"))
+    sf.write(str(whole), np.tile([0.35, -0.35], (n, 1)), RATE, subtype="PCM_24")
+    sf.write(str(lead), np.tile([0.15, -0.15], (n, 1)), RATE, subtype="PCM_24")
+    sf.write(str(rhythm), np.tile([0.2, -0.2], (n, 1)), RATE, subtype="PCM_24")
+    stems = list(FILES)
+    p = Player(stems=stems[:3] + [whole] + stems[4:], family=11)
+    p.only(3, LEAD)
+    p.seek(5.0)
+    p.play(0)
+    assert np.allclose(p.run(0.5)[0][2000:], 0.35, atol=1e-4)
+    p.use(stems=stems[:3] + [rhythm] + stems[4:] + ["", str(lead)], family=11)
+    assert np.allclose(p.run(0.5)[0], 0.35, atol=1e-4)  # no dip
+    p.only(LEAD)
+    assert np.allclose(p.run(0.3)[0][-1000:], 0.15, atol=1e-4)
+    p.only(3)
+    assert np.allclose(p.run(0.3)[0][-1000:], 0.2, atol=1e-4)

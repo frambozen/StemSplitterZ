@@ -83,9 +83,9 @@ def shared_scale(stems: dict) -> float:
     return 1.0 if peak <= 0.999 else 0.999 / peak
 
 
-def write(path: Path, audio: np.ndarray) -> None:
+def write(path: Path, audio: np.ndarray, subtype: str = "PCM_24") -> None:
     # WAVEX is WAV's form for more than two channels.
-    sf.write(str(path), audio.T, RATE, subtype="PCM_24", format="WAV" if len(audio) <= 2 else "WAVEX")
+    sf.write(str(path), audio.T, RATE, subtype=subtype, format="WAV" if len(audio) <= 2 else "WAVEX")
 
 
 def peaks(audio: np.ndarray, bins: int = 800) -> list:

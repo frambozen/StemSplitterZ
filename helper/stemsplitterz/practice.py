@@ -17,8 +17,7 @@ import soundfile as sf
 from . import STEMS
 
 SPEEDS, KEYS = range(50, 126, 5), range(-6, 7)
-GUITAR_PARTS = ("guitar-lead", "guitar-rhythm")  # made by "Split guitar"
-PARTS = ("kick", *GUITAR_PARTS)  # rendered along with the stems once they exist
+PARTS = ("kick", "lead")  # split off the drums and the guitar; rendered along with the stems once they exist
 UNPITCHED = ("drums", "kick")  # a new key leaves these alone
 KEEP_BYTES = 3 << 30
 
@@ -52,8 +51,10 @@ class Practice:
         return max(1, min(len(STEMS), (os.cpu_count() or 2) - 1, int(memory * 0.35 / need)))
 
     def _where(self, folder: Path, speed: int, key: int) -> Path:
-        lead = folder / "guitar-lead.wav"  # a guitar split again must not reuse renders of the last one
-        stamp = f"{folder}|{(folder / 'drums.wav').stat().st_mtime_ns}|{lead.stat().st_mtime_ns if lead.is_file() else 0}|{speed}|{key}"
+        # Splitting off the kick or the lead rewrites the drums or the guitar: renders of before must not be reused.
+        times = [(folder / f"{s}.wav").stat().st_mtime_ns if (folder / f"{s}.wav").is_file() else 0
+                 for s in ("drums", "guitar", *PARTS)]
+        stamp = f"{folder}|{times}|{speed}|{key}"
         return self.cache / hashlib.sha256(stamp.encode()).hexdigest()[:24]
 
     @staticmethod

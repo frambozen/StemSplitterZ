@@ -107,7 +107,7 @@ struct BoardView: View {
             track(height: 64) { CueControls() } content: { CueRail(pulse: pulse, window: window) }
             Divider()
             track(height: 64) { ClickControls() } content: { BeatRuler(line: model.line, window: window) }
-            ForEach(Source.lanes.filter { $0 != .kick || model.showsKick }) { stem in
+            ForEach(Source.lanes.filter { ($0 != .kick || model.showsKick) && ($0 != .lead || model.showsLead) }) { stem in
                 Divider()
                 track(height: 72) { StemControls(stem: stem) } content: {
                     WaveView(peaks: peaks(stem), seconds: seconds, window: window, top: top, color: stem.color)
@@ -115,6 +115,8 @@ struct BoardView: View {
                         .overlay(alignment: .leading) {
                             if stem == .kick && model.song?.kick != true {
                                 Text(model.kickWaiting).font(.callout).foregroundStyle(.secondary).padding(.leading, 12)
+                            } else if stem == .lead && model.song?.lead != true {
+                                Text(model.leadWaiting).font(.callout).foregroundStyle(.secondary).padding(.leading, 12)
                             }
                         }
                 }
@@ -499,8 +501,9 @@ struct StemControls: View {
             }
             LevelRow(source: stem)
         }
-        // Until the kick is apart, it takes the drums' settings when it arrives; set nothing here before.
-        .disabled(stem == .kick && model.song?.kick != true)
+        // Until the kick or lead is apart, it takes the drums' or guitar's settings when it arrives;
+        // set nothing here before.
+        .disabled((stem == .kick && model.song?.kick != true) || (stem == .lead && model.song?.lead != true))
     }
 }
 

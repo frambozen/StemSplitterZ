@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, ALL_STEMS, STEMS, audio, engine, paths, settings, timeline, voice
 from .jobs import Studio
-from .practice import GUITAR_PARTS, Practice
+from .practice import Practice
 
 log = logging.getLogger("stemsplitterz")
 
@@ -63,6 +63,7 @@ class Helper:
         data = self.studio.song(song)
         return {"song": song, "folder": data["folder"], "seconds": data["frames"] / data["rate"],
                 "peaks": [data["peaks"].get(s, []) for s in ALL_STEMS], "kick": "kick" in data["peaks"],
+                "lead": "lead" in data["peaks"],
                 "guitar_split": self.studio.guitar_split(song)}
 
     def split_guitar(self, song, by="stereo"):
@@ -105,10 +106,9 @@ class Helper:
         folder = self.studio.folder(song)
         state = self.studio.practice.status(folder, speed, key)
         files = self.studio.practice.files(folder, speed, key) if state["state"] == "ready" else {}
-        # Seven files in the engine's order; "" where a song has no kick of its own yet.
+        # Eight files in the engine's order; "" for a kick or lead a song has not got yet.
         return {"state": state["state"], "progress": state["progress"],
-                "files": [str(files[s]) if s in files else "" for s in ALL_STEMS] if files else [],
-                "parts": {name.split("-")[1]: str(files[name]) for name in GUITAR_PARTS if name in files}}
+                "files": [str(files[s]) if s in files else "" for s in ALL_STEMS] if files else []}
 
     def voice(self, text, lang):
         return str(voice.file(text, lang))

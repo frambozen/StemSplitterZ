@@ -60,6 +60,7 @@ struct StartView: View {
                 urlInput
                 if let best = model.highQuality { modelPicker(best) }
                 if let drumsep = model.kickModel { kickChoice(drumsep) }
+                if let lead = model.leadModel { leadChoice(lead) }
                 if let problem = model.problem { Warning(problem) }
                 if !model.songs.isEmpty { library }
             }
@@ -112,13 +113,26 @@ struct StartView: View {
 
     private func kickChoice(_ drumsep: ModelOption) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Toggle(model.t("Pisahkan kick dari drum (7 stem)", "Separate the kick from the drums (7 stems)"),
+            Toggle(model.t("Pisahkan kick dari drum", "Separate the kick from the drums"),
                    isOn: Binding(get: { model.kickOn }, set: { model.choose(kick: $0) }))
             Text(model.t("Setelah lagu selesai dipisahkan, kick dipisahkan dari drum dalam sekitar satu menit, tanpa menghentikan lagu.",
                          "After a song is split, the kick is split off the drums in about a minute, without stopping the song.")
                  + (drumsep.ready ? "" : model.t(" Unduhan 437 MB saat pertama kali.", " Downloads 437 MB the first time."))
                  + model.t(" Lisensi DrumSep tidak diketahui, jadi pakai untuk keperluan pribadi saja.",
                            " DrumSep's licence is unknown, so keep it to personal use."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func leadChoice(_ lead: ModelOption) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(model.t("Pisahkan gitar melodi dan ritem", "Separate lead and rhythm guitar"),
+                   isOn: Binding(get: { model.leadOn }, set: { model.choose(lead: $0) }))
+            Text(model.t("Setelah lagu selesai dipisahkan, model AI memisahkan gitar melodi dari gitar ritem dalam sekitar satu menit, tanpa menghentikan lagu.",
+                         "After a song is split, the AI model splits the lead off the rhythm guitar in about a minute, without stopping the song.")
+                 + (lead.ready ? "" : model.t(" Unduhan 337 MB saat pertama kali.", " Downloads 337 MB the first time."))
+                 + model.t(" Lisensinya belum pasti, jadi pakai untuk keperluan pribadi saja.",
+                           " Its licence is unverified, so keep it to personal use."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -214,7 +228,7 @@ struct InkView: View {
     var body: some View {
         Canvas { context, size in
             context.blendMode = scheme == .dark ? .plusLighter : .multiply
-            for (index, stem) in Source.stems.filter({ $0 != .kick }).enumerated() {
+            for (index, stem) in Source.stems.filter({ $0 != .kick && $0 != .lead }).enumerated() {
                 var bars = Path()
                 let k = Double(index)
                 for x in stride(from: 0.0, to: Double(size.width), by: 5) {

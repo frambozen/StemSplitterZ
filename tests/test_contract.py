@@ -56,7 +56,7 @@ def test_replies_have_every_field(app, tmp_path):  # noqa: F811
     check("Song", app.ask("song", song="Contract"))
     wave = app.ask("wave", song="Contract")
     check("Wave", wave)
-    assert len(wave["peaks"]) == 7 and wave["peaks"][6] == [] and abs(len(wave["peaks"][0]) - 20 * wave["rate"]) <= 1
+    assert len(wave["peaks"]) == 8 and wave["peaks"][6:] == [[], []] and abs(len(wave["peaks"][0]) - 20 * wave["rate"]) <= 1
     line = app.ask("edit", song="Contract", action="add_cue", at=3.0, word="Bagian")
     check("Line", line)
     check("Cue", line["cues"][0])

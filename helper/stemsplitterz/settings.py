@@ -26,9 +26,9 @@ def load() -> dict:
         model = data.get("model")
         return {"lang": data.get("lang"), "routes": clean_routes(data.get("routes", {})),
                 "device": str(data.get("device") or ""), "model": model if model in engine.MODELS else engine.MODEL,
-                "kick": data.get("kick") is True}
+                "kick": data.get("kick") is True, "lead": data.get("lead") is True}
     except (OSError, ValueError, TypeError, AttributeError):
-        return {"lang": None, "routes": {}, "device": "", "model": engine.MODEL, "kick": False}
+        return {"lang": None, "routes": {}, "device": "", "model": engine.MODEL, "kick": False, "lead": False}
 
 
 def save(change: dict) -> dict:
@@ -41,6 +41,8 @@ def save(change: dict) -> dict:
         data["device"] = str(change["device"])[:256]
     if "kick" in change:  # split the kick off the drums after each song
         data["kick"] = change["kick"] is True
+    if "lead" in change:  # split the lead off the guitar after each song
+        data["lead"] = change["lead"] is True
     if "model" in change:
         if change["model"] not in engine.MODELS:
             raise ValueError("unknown model")
