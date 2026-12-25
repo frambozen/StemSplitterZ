@@ -1,71 +1,122 @@
 # StemSplitterZ
 
-A native Mac app that splits a song into six stems (drums, bass, vocals, guitar, piano, other), with a mixer, metronome, spoken cues, chord chart, speed and key change, and separate audio outputs for the stage. Nothing is uploaded.
+A native Mac app that splits a song into stems (drums, bass, vocals, guitar, piano, other, and optionally the kick and the lead guitar on their own), with a mixer, metronome, cues in a recorded or spoken voice, chord chart, speed and key change, and separate audio outputs for the stage. Songs are never uploaded: splitting runs on your Mac.
 
 ## Install
 
-You need macOS 14 or later, Apple's developer tools (`xcode-select --install`, or Xcode), Python 3.12 (`brew install python@3.12`) and about 2 GB of space.
+You need macOS 14 or later, Apple's developer tools (`xcode-select --install`, or Xcode), Python 3.12 (`brew install python@3.12`) and about 3 GB of space. To add songs from a URL you also need ffmpeg (`brew install ffmpeg`).
 
 ```bash
 bash install.sh
 open ~/Applications/StemSplitterZ.app
 ```
 
-The first run downloads the engine and the model. After changing only the app's code, `bash install.sh app` rebuilds it quickly. Finished songs go to `~/Music/StemSplitterZ`, and songs split by the browser version (0.x) appear as well. `bash uninstall.sh` removes everything except your songs.
+The first run downloads the engine and the standard model. After changing only the app's code, `bash install.sh app` rebuilds it quickly; after a change to `helper/requirements.txt`, run `bash install.sh` again. Finished songs go to `~/Music/StemSplitterZ`, and songs split by the browser version (0.x) appear as well. `bash uninstall.sh` removes everything except your songs.
 
 To work on it in Xcode, run `bash install.sh` once, then open `Package.swift`.
 
-## Two splitting models
+## Adding songs
 
-Choose on the start screen; the choice applies to the next split and is remembered.
+Choose a file or drop it on the window (WAV, FLAC, MP3, M4A, OGG or AIFF, up to 10 minutes and 200 MB), or paste a YouTube URL (or any site yt-dlp supports). The start screen also holds the choices below; each is remembered and applies to the next split.
+
+### Two splitting models
 
 - **Standard (fast)**: `htdemucs_6s`. The default, and the only choice on Intel Macs.
-- **High quality (BS-RoFormer SW)**, Apple silicon only. Clearly cleaner stems, most of all guitar and piano, but slower: about 1.7× realtime on an M1 Pro. The 699 MB model is downloaded the first time it is used, from one pinned revision of [ssmall256/mlx-audio-separator](https://huggingface.co/ssmall256/mlx-audio-separator), and checked against its published SHA-256. Nobody has granted a licence for these weights, so keep this model to personal use.
+- **High quality (BS-RoFormer SW)**, Apple silicon only. Clearly cleaner stems, most of all guitar and piano, but slower: about 1.7× realtime on an M1 Pro. The 699 MB model is downloaded the first time it is used, from one pinned revision of [ssmall256/mlx-audio-separator](https://huggingface.co/ssmall256/mlx-audio-separator), and checked against its published SHA-256.
 
-Each song's `.stemsplitterz.json` records which model split it.
+### Kick and lead guitar as stems of their own (Apple silicon)
 
-## Listen while it splits
+- **Separate the kick from the drums**: after a song is split, DrumSep splits the kick off the drums, in about a minute.
+- **Separate lead and rhythm guitar**: after a song is split, an AI model splits the lead off the guitar, which becomes the rhythm guitar, in about a minute.
+
+Both run in the background without stopping the song. The Kick and Lead guitar tracks show from the start, empty, and take over from the whole kit or guitar mid-playback with no gap, keeping that track's level, mute, solo and output. The two parts always add back up exactly to the stem they came from, so nothing is lost: hand percussion such as congas stays with the drums. If the app is quit before a split is done, it finishes the next time the song is opened. For songs made without these choices, the sidebar offers **Separate the kick** and **Split the guitar**.
+
+Each model is downloaded once (DrumSep 437 MB, the lead/rhythm model 337 MB) from a pinned revision and checked against its SHA-256. The guitar can also be split **by the stereo mix**, with no model: quick, and good when the rhythm guitars are panned left and right and the solo sits in the middle; it warns when a mix does not look like that. **Split again** always starts from the whole guitar.
+
+### Listen while it splits
 
 The mixer opens as soon as the first 10 seconds are split, and the rest follows in the background. Parts not split yet are hatched. If you jump to one, StemSplitterZ splits that part next; playback fades out at the edge of what is ready and goes on when the next part arrives. When the split is finished, the stems, beats and chords take over without a gap. Speed, key, cues, click and saving a mix wait until then.
 
-Splitting in parts gives practically the same stems as splitting the whole song, because the model only ever hears 7.8 seconds at a time. Each part gets 2.5 seconds of extra sound on both sides, and parts meet with a short crossfade. The extra sound makes a whole split roughly 15-20% slower.
+Splitting in parts gives practically the same stems as splitting the whole song: each part gets 2.5 seconds of extra sound on both sides, and parts meet with a short crossfade. The extra sound makes a whole split roughly 15-20% slower.
+
+## The mixer
+
+Up to eight stem tracks (Kick, Drums, Bass, Vocals, Lead guitar, Rhythm guitar, Piano, Other), each with a level, Mute, Solo, an output and its waveform, under a cue lane and a metronome lane.
+
+- **Toolbar**: play, time, beat lights and bar; save the mix, show the folder, show or hide the sidebar.
+- **Zoom** with the sidebar's buttons, `=` and `-`, or a pinch on the trackpad; `0` shows the whole song. Drag a track, or swipe sideways, to move along. A detailed waveform loads in the background for zooming in.
+- **Beat grid**: bar and beat lines across the tracks, with bar numbers when zoomed in (`G`).
+- **Sidebar**: view and zoom; speed (50-125%) and key (±6 semitones), prepared in the background; guitar lead and rhythm; fixing the beat and the chords; audio outputs.
+
+## Metronome and beats
+
+Beats are found in the drums and bass. Each moment, whichever of the two repeats more clearly leads; where neither does, the click keeps the song's tempo. The kick decides which half of the beat is the beat (a hi-hat or bass line often leans on the "and"), and each click lands on its kick, or on the bass note where only the bass is clear.
+
+**Fix the beat** halves or doubles the tempo, sets the meter, takes a tapped tempo (`T`), or finds the beats again. **This is beat 1** moves the whole grid so beat 1 is exactly at the playhead.
+
+## Cues
+
+Add a cue at the playhead (`C`, snapped to the nearest beat within a second), or add one and record its voice straight away (`R`, up to 6 seconds; the music pauses while you speak). In the cue list, each cue has a name, a time to the millisecond (type `1:05.250`, or move it to the previous or next beat, or to the playhead), and its voice: a recording of your own, or its name spoken by macOS. With **Voice** on, a cue is announced a bar before it.
+
+## Tone clips
+
+Option-click a stem's track to put a 10-second clip there; drag it to move it, drag its edges to make it 5-20 seconds long. Space plays the clip on a loop, its stem alone with no click or cues; the export button saves it, as the stem was split, as a 24-bit WAV. A clip of the lead or rhythm guitar is what an amp-capture search by audio (such as TONE3000's) takes. It is not a NAM capture itself, which needs the dry guitar that a recording does not have.
+
+## On stage
+
+Each stem, the metronome and the cues have an output picker. Open **Audio outputs** to choose the interface, press **Stage setup** (cues and click to 3-4; with two outputs, left, and music right), then **Test outputs**. If the output for click or cues disappears they go silent, never to the main speakers. **Save this mix** writes one file channel per output.
+
+Keys: Space play (or play a tone clip), Return back to the start, C add cue, R add cue and record its voice, 1-9 jump to a cue, L loop the section, M click, V cue voice, T tap tempo, [ and ] speed, = and - zoom, 0 whole song, G grid, Esc remove a tone clip, Option-click a track for a tone clip.
+
+## Where things are kept
+
+Each song is a folder in `~/Music/StemSplitterZ`:
+
+| File | What it holds |
+| --- | --- |
+| `drums.wav` … `other.wav` | The stems |
+| `kick.wav`, `lead.wav` | The kick and the lead guitar, once split off; `drums.wav` and `guitar.wav` are then the rest |
+| `.stemsplitterz.json` | Title, length, the model that split it, waveforms |
+| `.ssz-timeline.json` | Beats, chords and cues |
+| `.ssz-voices/` | Cue voices you recorded |
+| `.ssz-guitar.json` | How the guitar was split into lead and rhythm |
+
+Models, settings and the speed and key cache live in `~/Library/Application Support/StemSplitterZ`; the log is `~/Library/Logs/StemSplitterZ.log`.
 
 ## How it is built
 
 ```
 Sources/StemSplitterZ/         SwiftUI app: windows and controls only
    |  function calls                  |  one JSON object per line, over pipes
-Sources/CStemSplitterZAudio/                helper/StemSplitterZ/
+Sources/CStemSplitterZAudio/           helper/stemsplitterz/
    playback engine in C               Python, hidden, started and stopped by the app
    mixing, click, cues, loops,        splitting, beats, chords, speed and key,
-   outputs, through Core Audio        spoken cues, saving mixes
+   outputs, through Core Audio        cue voices, saving mixes and clips
 ```
 
 - There is no web server and no browser.
 - The audio thread never allocates memory, waits for a lock or calls Swift. Stems are read through the system's file cache, so long songs use little memory.
+- Models run on the Mac's GPU through MLX, one at a time. Checkpoints made with PyTorch are read without it, by a reader that loads only arrays and cannot run code from the file.
 - Each helper function can be replaced by Swift later without touching the windows.
 
 | File | What it does |
 | --- | --- |
-| `engine.c`, `device.c` | Playback; the Mac's audio devices |
+| `engine.c`, `device.c` | Playback of up to eight stems; the Mac's audio devices |
 | `AppModel.swift` | The app's state and every action |
 | `helper.py`, `timeline.py` | Requests from the app; rules for editing beats, chords and cues |
 | `beats.py`, `chords.py` | Detection |
 | `engine.py`, `progressive.py` | Splitting (htdemucs_6s or BS-RoFormer SW), in parts that can be heard straight away |
+| `drums.py`, `guitar.py` | The kick off the drums; the lead off the guitar (by model or by the stereo mix) |
+| `checkpoint.py` | Reading PyTorch checkpoints without PyTorch |
 | `practice.py` | Speed and key |
-
-## On stage
-
-Each stem, the metronome and the cues has an output picker. Open **Audio outputs** to choose the interface, press **Stage setup** (cues and click to 3-4; with two outputs, left, and music right), then **Test outputs**. If the output for click or cues disappears they go silent, never to the main speakers. **Save this mix** writes one file channel per output.
-
-Keys: Space play, C add cue, 1-9 jump, L loop, M click, V cue voice, T tap tempo, [ and ] speed.
+| `ytdlp.py` | Downloading a song from a URL |
 
 ## Checks
 
 ```bash
 PY="$HOME/Library/Application Support/StemSplitterZ/venv/bin/python"
 "$PY" -m pip install pytest && "$PY" -m pytest        # engine, helper, and that app and helper agree
-cd helper && "$PY" -m StemSplitterZ selftest                  # the real model on a synthetic song
+cd helper && "$PY" -m stemsplitterz selftest          # the real model on a synthetic song
 ```
 
 `.github/workflows/macos.yml` compiles the app, runs these and starts it on a GitHub-hosted Mac.
@@ -73,25 +124,31 @@ cd helper && "$PY" -m StemSplitterZ selftest                  # the real model o
 ## Limits
 
 - Songs up to 10 minutes and 200 MB.
-- Guitar and piano are the model's weakest stems.
+- Guitar and piano are the standard model's weakest stems; the high-quality model is much better at both.
 - Chords: on 12 generated test songs, root and major/minor were right 93% of the time on average, and 56% on the one with distorted power chords. Expect less on real recordings.
-- Very slow or fast songs may be read at double or half tempo; **Fix the beat** corrects that.
+- A song that truly changes tempo stays close to its main tempo; tap the tempo to override.
+- Hand percussion (congas, shakers) cannot be split off; it stays with the drums.
+- A URL download fails if the network or a DNS filter blocks the site's media servers (for YouTube, `googlevideo.com`); the log says why.
 - The app is signed only for this Mac. Sharing a ready-made copy needs an Apple Developer ID.
 
 ## Roadmap
 
 Agreed: MIDI export; count-in in saved mixes; splitting from an audio stream (live input, or a stream you are allowed to record).
 
-Ideas: video file import; direct links to audio files you may download; slash, sus2 and add9 chords; watch folder; YouTube companion (the official player beside the chart, without taking its audio); replacing the Python helper with Swift.
+Ideas: guitar tabs and a vocal melody sheet from the separated stems; finding the closest amp captures for a tone clip, and playing along through one; video file import; slash, sus2 and add9 chords; watch folder; replacing the Python helper with Swift.
 
 ## Third-party components
 
 | Component | Licence |
 | --- | --- |
 | Demucs, demucs-mlx, MLX, mlx-audio-separator, Signalsmith Stretch, python-stretch | MIT |
+| yt-dlp | Unlicense |
 | PyTorch (Intel only) | BSD-style |
 | libsndfile, soxr | LGPL 2.1 |
+| ffmpeg (installed separately, for URL downloads) | LGPL or GPL, depending on the build |
 | `htdemucs_6s` weights | The IQALA author notes their licence is unconfirmed. Check it before commercial use. |
-| BS-RoFormer SW weights (optional) | Unknown: no licence has been granted. The source model card says so. Personal use only. |
+| BS-RoFormer SW weights (optional) | Unknown: no licence has been granted; the source model card says so. Personal use only. |
+| DrumSep 5-stem weights by jarredou (optional) | None published; the author's upload is gone, and the copy used matches on two mirrors. Personal use only. |
+| Lead/rhythm guitar weights (Mel-Band RoFormer, optional) | Unverified: tagged openrail++ with no text, in a repository that gathers others' models. Personal use only. |
 
-`install.sh` downloads these; none are included here.
+`install.sh` downloads these, and the optional models are downloaded when first used; none are included here.
