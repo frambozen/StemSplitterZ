@@ -4,7 +4,9 @@ and a string and fret for each note.
 Notes come from Spotify's Basic Pitch model (Apache-2.0), run with ONNX Runtime. Its note decoding
 is ported here (from basic_pitch/note_creation.py, v0.4.0) so that librosa, TensorFlow and the rest
 of its package are not needed. A draft to correct by hand: on two songs checked against tabs players
-verified, 77-80% of notes came out on the right 16th, string and fret.
+verified, 85-88% of notes came out on the right 16th, string and fret; against Ultimate Guitar's
+official Sweet Child O' Mine tabs, 83% of the lead's notes at the right pitch (83% of those on the
+official string and fret) and 73% of the bass's (79%).
 """
 import importlib.util
 import math
@@ -33,8 +35,14 @@ WINDOW = RATE * 2 - HOP
 WINDOW_FRAMES = FPS * 2
 OVERLAP_FRAMES = 30
 LOWEST = 21  # MIDI note of the first key
-# Settings that found the most notes, with the fewest extra, on the songs checked.
-ONSET, FRAME, SHORTEST = 0.6, 0.4, 0.060  # thresholds, and the shortest note in seconds
+# Settings chosen on every reference at once (two openings players verified, Ultimate Guitar's official
+# Sweet Child O' Mine lead and bass tabs): the most notes on the right string and fret, losing none.
+ONSET, FRAME, SHORTEST = 0.5, 0.4, 0.060  # attack and sound thresholds, and the shortest note in seconds
+STRONG = 0.8  # an attack this clear is a picked note, not an overtone
+# Players let a note ring under the next (Sweet Child O' Mine's riff: G11 on while E14 is picked); the new
+# note can then sound faintly beside the ringing one, an octave below, and still be a note.
+FAINT = 0.25
+RINGING_ONLY = True
 
 
 def available() -> bool:
@@ -115,8 +123,15 @@ def frame_times(count):
     return i * HOP / RATE - offset * np.floor(i / WINDOW_FRAMES)
 
 
-def decode(note, onset, low_hz, high_hz, onset_threshold=ONSET, frame_threshold=FRAME, shortest=SHORTEST):
-    """(start s, end s, MIDI note, strength) for each note in the model's output."""
+def decode(note, onset, low_hz, high_hz, onset_threshold=None, frame_threshold=None, shortest=SHORTEST,
+           strong=None, faint=None, ringing_only=None):
+    """(start s, end s, MIDI note, strength, attack) for each note in the model's output: strength is how
+    loud it sounds on average, attack how clearly it was picked."""
+    onset_threshold = ONSET if onset_threshold is None else onset_threshold
+    frame_threshold = FRAME if frame_threshold is None else frame_threshold
+    strong = STRONG if strong is None else strong
+    faint = FAINT if faint is None else faint
+    ringing_only = RINGING_ONLY if ringing_only is None else ringing_only
     frames, onsets = note.copy(), onset.copy()
     count = frames.shape[0]
     if count < 3:
@@ -148,14 +163,17 @@ def decode(note, onset, low_hz, high_hz, onset_threshold=ONSET, frame_threshold=
         if start >= count - 1:
             continue
         i, quiet = start + 1, 0
+        # A clearly picked note is a note even when it sounds faintly, as under a louder one still ringing.
+        ringing = key >= 12 and frames[start, key - 12] >= frame_threshold
+        hold = faint if onsets[start, key] >= strong and (ringing or not ringing_only) else frame_threshold
         while i < count - 1 and quiet < 11:
-            quiet = quiet + 1 if left[i, key] < frame_threshold else 0
+            quiet = quiet + 1 if left[i, key] < hold else 0
             i += 1
         i -= quiet
         if i - start <= shortest_frames:
             continue
         left[start:i, max(0, key - 1):key + 2] = 0
-        found.append((start, i, key + LOWEST, float(np.mean(frames[start:i, key]))))
+        found.append((start, i, key + LOWEST, float(np.mean(frames[start:i, key])), float(onsets[start, key])))
     # the "melodia trick": strong energy no onset accounted for is a note too
     while left.max() > frame_threshold:
         middle, key = np.unravel_index(np.argmax(left), left.shape)
@@ -171,17 +189,35 @@ def decode(note, onset, low_hz, high_hz, onset_threshold=ONSET, frame_threshold=
         end, start = ends
         if end - start <= shortest_frames:
             continue
-        found.append((start, end, key + LOWEST, float(np.mean(frames[start:end, key]))))
+        found.append((start, end, key + LOWEST, float(np.mean(frames[start:end, key])), float(onsets[start:end, key].max())))
     times = frame_times(count)
-    return sorted((float(times[a]), float(times[b]), int(p), s) for a, b, p, s in found)
+    return sorted((float(times[a]), float(times[b]), int(p), s, attack) for a, b, p, s, attack in found)
 
 
 # ---- from notes to tab -------------------------------------------------------------------------
+def merged(notes):
+    """A note heard twice: a very short note (under 90 ms) followed straight away by the same pitch is one."""
+    out = []
+    for n in sorted(notes, key=lambda n: (n[2], n[0])):
+        if out and out[-1][2] == n[2] and out[-1][1] - out[-1][0] < 0.09 and n[0] - out[-1][1] < 0.03:
+            last = out[-1]
+            out[-1] = (last[0], max(last[1], n[1]), last[2], max(last[3], n[3])) + tuple(last[4:])
+            continue
+        out.append(tuple(n))
+    return sorted(out)
+
+
+RESTRUCK = 6.0  # keeping a ringing note's echo over the octave above it: more than leaping up an octave and back
+
+
 def melody(notes, low=0):
     """One line through notes that start together (within 40 ms): each step the note that continues
-    the line best, not simply the loudest. Notes below `low` (a chord's bass under a riff) cost more."""
+    the line best, not simply the loudest. Notes below `low` (a chord's bass under a riff) cost more.
+    A riff often picks a note an octave above one still ringing (Sweet Child O' Mine's D11 then B14):
+    the ringing note is heard starting again with it, a little louder, so a note that repeats the line's
+    last note as it ends, beside its octave above, gives way to the octave."""
     groups = []
-    for n in sorted(notes):
+    for n in sorted(merged(notes)):
         if groups and n[0] - groups[-1][0][0] < 0.04:
             groups[-1].append(n)
         else:
@@ -194,11 +230,18 @@ def melody(notes, low=0):
 
     cost = [[own(n) for n in groups[0]]]
     back = []
+    def echo(before, n, group):
+        return (n[2] == before[2] and n[0] - before[1] < 0.05
+                and any(m[2] == n[2] + 12 and (m[1] - m[0] >= 0.12 or (len(m) > 4 and m[4] >= STRONG))
+                        for m in group))  # held, or clearly picked: not an overtone's blip
+
     for g, previous in zip(groups[1:], groups):
         row, ptr = [], []
         for n in g:
-            k = min(range(len(previous)), key=lambda j: cost[-1][j] + abs(n[2] - previous[j][2]) / 4)
-            row.append(cost[-1][k] + abs(n[2] - previous[k][2]) / 4 + own(n))
+            step = [cost[-1][j] + abs(n[2] - previous[j][2]) / 4 + (RESTRUCK if echo(previous[j], n, g) else 0)
+                    for j in range(len(previous))]
+            k = int(np.argmin(step))
+            row.append(step[k] + own(n))
             ptr.append(k)
         cost.append(row)
         back.append(ptr)
@@ -260,15 +303,38 @@ def hand(a, b):
     return shift + 0.3 * abs(s1 - s2) + (1.5 if f2 == 0 and f1 > 4 else 0)
 
 
-def fingering(pitches, tuning, legato=None, frets=NECK["guitar"]):
+NEAR, FAR = 0.03, 0.5  # per fret from home; and again per fret beyond four from it
+# Bass players fret a note rather than play the open string above it (Sweet Child O' Mine's bass: the
+# 5th fret on the A string, not the open D), but still use the open low E. Guitarists use open strings
+# freely (Lapang Dada's lick ends on the open G). Against the official tab of Sweet Child O' Mine's bass,
+# given its notes: 90% of strings and frets as printed, up from 69%.
+OPEN_BASS = 0.3
+
+
+def fingering(pitches, tuning, legato=None, frets=NECK["guitar"], home=None, open_cost=0.0):
     """A (string, fret) for each note, the easiest way through them all (Viterbi). `legato[i]`: note i
     follows note i-1 smoothly (a slide or hammer-on), so it stays on its string. Assumes each pitch
-    is playable in `tuning` within `frets` (see `playable`)."""
+    is playable in `tuning` within `frets` (see `playable`).
+
+    `home`: the fret a song is mostly played around (see `home_of`). Most phrases can be played in two
+    places a string and five frets apart at much the same cost; without a home the lower one wins,
+    where players mostly stay around their home position (Sweet Child O' Mine's solos at the 11th-16th
+    frets, not the 6th-11th on thinner strings)."""
     if not pitches:
         return []
     options = [[(s, p - o) for s, o in enumerate(tuning) if 0 <= p - o <= frets] for p in pitches]
     legato = legato or [False] * len(pitches)
-    cost = [[0.01 * f for _, f in options[0]]]
+
+    homes = home if isinstance(home, (list, tuple, np.ndarray)) else [home] * len(pitches)
+
+    def own(i, fret):
+        if fret == 0:
+            return open_cost
+        if homes[i] is None:
+            return 0.01 * fret
+        return NEAR * abs(fret - homes[i]) + FAR * max(0, abs(fret - homes[i]) - 4)
+
+    cost = [[own(0, f) for _, f in options[0]]]
     back = []
     for i in range(1, len(options)):
         row, ptr = [], []
@@ -276,7 +342,7 @@ def fingering(pitches, tuning, legato=None, frets=NECK["guitar"]):
             steps = [cost[-1][k] + hand(there, here) + (2.0 * abs(there[0] - here[0]) if legato[i] else 0)
                      for k, there in enumerate(options[i - 1])]
             k = int(np.argmin(steps))
-            row.append(steps[k] + 0.01 * here[1])
+            row.append(steps[k] + own(i, here[1]))
             ptr.append(k)
         cost.append(row)
         back.append(ptr)
@@ -288,12 +354,54 @@ def fingering(pitches, tuning, legato=None, frets=NECK["guitar"]):
     return path[::-1]
 
 
+HOME_SPAN = 16  # notes each side that set a note's home position
+
+
+def home_of(places, span=None):
+    """The fret a part is mostly played around: the median fret of a first fingering, open strings aside.
+    With `span`, each note's own home, from the notes around it: a song moves between positions (a solo
+    higher than the riff), and a stem may hold a rhythm part low on the neck beside a lead part higher up."""
+    frets = np.array([f for _, f in places], dtype=float)
+    if span is None:
+        fretted = frets[frets > 0]
+        return float(np.median(fretted)) if len(fretted) else None
+    homes = []
+    for i in range(len(frets)):
+        near = frets[max(0, i - span):i + span + 1]
+        near = near[near > 0]
+        homes.append(float(np.median(near)) if len(near) else None)
+    return homes
+
+
+def placed(pitches, tuning, legato=None, frets=NECK["guitar"], open_cost=0.0):
+    """Strings and frets in two passes: a plain fingering finds where each passage is played, the second
+    stays near it. The plain fingering errs low (a string higher, five frets down), never high, so the
+    whole part's home may raise a passage's but not lower it: a riff keeps a solo up the neck, and a
+    rhythm part low on the neck in the same stem does not pull the riff down. Against Ultimate Guitar's
+    official Sweet Child O' Mine tab, given its notes, the same string and fret for 84% of them, up from
+    61%; Lapang Dada's opening stayed at 98%."""
+    first = fingering(pitches, tuning, legato, frets, None, open_cost)
+    whole = home_of(first)
+    if whole is None:
+        return first
+    homes = [None if h is None else max(h, whole) for h in home_of(first, HOME_SPAN)]
+    return fingering(pitches, tuning, legato, frets, homes, open_cost)
+
+
 def playable(pitch, tuning, bass=False):
     """Whether a note fits the neck. Above it is mostly an overtone; left in, one such note drags the
     hand up to frets the instrument has not got, and the notes around it with it (A23 for G13).
     A cost for high frets instead did not help: parts such as Sweet Child O' Mine's intro really
     are played at the 12th-15th frets."""
     return tuning[0] <= pitch <= tuning[-1] + NECK["bass" if bass else "guitar"]
+
+
+def overtone(note, tuning):
+    """On bass: a weak or short note two octaves or more above the low string (the open string's
+    strongest overtone, and above). Against the official tab of Sweet Child O' Mine's bass: 409 of the
+    587 heard notes not in it (overtones, the guitar leaking into the stem), and 4 of the 629 that are."""
+    start, end, pitch, strength = note[:4]
+    return pitch >= tuning[0] + 24 and (strength < 0.5 or end - start < 0.15)
 
 
 def grid_for(beats, seconds):
@@ -308,8 +416,10 @@ def transcribe(model, stereo, rate, beats, tuning, bass=False, step=None):
     mono = np.asarray(stereo, dtype=np.float32).mean(0)
     note, onset = model.activations(mono, rate, step)
     low_hz, high_hz = (30.0, 400.0) if bass else (75.0, 1400.0)
-    line = melody([n for n in decode(note, onset, low_hz, high_hz) if playable(n[2], tuning, bass)],
-                  0 if bass else tuning[0] + 12)
+    heard = [n for n in decode(note, onset, low_hz, high_hz) if playable(n[2], tuning, bass)]
+    if bass:
+        heard = [n for n in heard if not overtone(n, tuning)]
+    line = melody(heard, 0 if bass else tuning[0] + 12)
     if not line:
         return []
     beats = grid_for(beats, len(mono) / rate)
@@ -323,7 +433,7 @@ def transcribe(model, stereo, rate, beats, tuning, bass=False, step=None):
             continue
         kept.append((slot, n))
     legato = [False] + [b[0] - a[1] < 0.05 and abs(b[2] - a[2]) <= 2 for (_, a), (_, b) in zip(kept, kept[1:])]
-    places = fingering([n[2] for _, n in kept], tuning, legato, NECK["bass" if bass else "guitar"])
+    places = placed([n[2] for _, n in kept], tuning, legato, NECK["bass" if bass else "guitar"], OPEN_BASS if bass else 0.0)
     times = time_at(np.array([slot for slot, _ in kept]) / 4, beats)
     return [{"t": round(float(t), 4), "string": int(s), "fret": int(f)} for t, (s, f) in zip(times, places) if t >= 0]
 
@@ -333,7 +443,7 @@ def retune(notes, old, new):
     pitches = [old[n["string"]] + n["fret"] for n in notes]
     bass = len(new) == 4
     keep = [i for i, p in enumerate(pitches) if playable(p, new, bass)]
-    places = fingering([pitches[i] for i in keep], new, None, NECK["bass" if bass else "guitar"])
+    places = placed([pitches[i] for i in keep], new, None, NECK["bass" if bass else "guitar"], OPEN_BASS if bass else 0.0)
     return [{"t": notes[i]["t"], "string": s, "fret": f} for i, (s, f) in zip(keep, places)]
 
 

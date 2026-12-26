@@ -804,6 +804,56 @@ def test_tab_fingering_follows_the_hand():
     assert [standard[n["string"]] + n["fret"] for n in moved] == [tuning[s] + f for s, f in riff]
 
 
+def test_tab_takes_the_octave_over_a_ringing_note():
+    from stemsplitterz import tabs
+    # Sweet Child O' Mine's riff: D11 (C#4) rings while B14 (C#5) is picked; the model hears C#4 start
+    # again with it, a little louder. The line takes the C#5, then goes on to G#4.
+    heard = [(0.64, 0.88, 61, 0.80), (0.87, 1.06, 73, 0.53), (0.88, 1.16, 61, 0.64), (1.09, 1.31, 68, 0.76)]
+    assert [n[2] for n in tabs.melody(heard)] == [61, 73, 68]
+    # An overtone's blip an octave up does not count: a note picked twice stays twice.
+    blip = [(0.64, 0.80, 59, 0.80), (0.80, 0.87, 71, 0.40), (0.80, 0.95, 59, 0.67), (0.96, 1.1, 57, 0.7)]
+    assert [n[2] for n in tabs.melody(blip)] == [59, 59, 57]
+    # One note heard as two (a 70 ms piece, then the rest) is one note.
+    assert tabs.merged([(2.97, 3.04, 68, 0.8), (3.043, 3.21, 68, 0.7)]) == [(2.97, 3.21, 68, 0.8)]
+    assert len(tabs.merged([(2.0, 2.15, 68, 0.8), (2.16, 2.3, 68, 0.7)])) == 2  # a note picked twice
+
+
+def test_bass_frets_notes_and_leaves_out_overtones():
+    from stemsplitterz import tabs
+    tuning = tabs.TUNINGS["bass_half_down"]
+    # A chorus of Sweet Child O' Mine's bass as Ultimate Guitar's official tab has it (half a step
+    # down): the root fretted on the string below (A5, E5), not the open string (D, A).
+    played = [(0, 5), (0, 5), (0, 5), (1, 2), (1, 3), (1, 3), (1, 3), (0, 5), (1, 5), (1, 5), (1, 5), (1, 5),
+              (1, 5), (1, 5), (2, 7), (2, 5), (2, 4), (1, 5)]
+    pitches = [tuning[s] + f for s, f in played]
+    plain = tabs.placed(pitches, tuning, None, 20)
+    fretted = tabs.placed(pitches, tuning, None, 20, tabs.OPEN_BASS)
+    assert sum(a == b for a, b in zip(plain, played)) < 10 <= 14 <= sum(a == b for a, b in zip(fretted, played))
+    assert fretted[8:14] == played[8:14] and fretted[-1] == played[-1]
+    # A weak or short note two octaves above the low string is an overtone; a strong held one is a note.
+    assert tabs.overtone((1.0, 1.1, 51, 0.6), tuning) and tabs.overtone((1.0, 1.4, 55, 0.4), tuning)
+    assert not tabs.overtone((1.0, 1.4, 51, 0.62), tuning) and not tabs.overtone((1.0, 1.1, 49, 0.4), tuning)
+
+
+def test_tab_stays_near_the_home_position():
+    from stemsplitterz import tabs
+    tuning = tabs.TUNINGS["half_down"]
+    riff = [(2, 12), (4, 15), (3, 14), (3, 12), (5, 15), (3, 14), (5, 14), (3, 14)] * 4
+    # A phrase after the riff that a plain fingering lets slide down toward the nut, a string higher
+    # each time (Sweet Child O' Mine's bridge is played at the 10th-13th frets, not the 4th).
+    phrase = [65, 64, 67, 65, 64, 67, 65, 62, 67, 65, 62, 67]
+    plain = tabs.fingering([tuning[s] + f for s, f in riff] + phrase, tuning)
+    assert min(f for _, f in plain[-12:]) <= 4
+    placed = tabs.placed([tuning[s] + f for s, f in riff] + phrase, tuning)
+    assert placed[:32] == riff and min(f for _, f in placed[-12:]) >= 9
+    # A rhythm part low on the neck in the same stem (the guitar not split) does not pull the riff down
+    # (its first and last notes may still lean toward where the chords are, as without a home position).
+    chords = [43, 47, 50, 55, 59, 55, 50, 47] * 6
+    mixed = chords + [tuning[s] + f for s, f in riff] + chords
+    both = tabs.placed(mixed, tuning)
+    assert both[56:79] == riff[8:31] and both[:40] == tabs.fingering(mixed, tuning)[:40]  # nor the riff the chords up
+
+
 def test_tab_stays_on_the_neck():
     from stemsplitterz import tabs
     standard = tabs.TUNINGS["standard"]

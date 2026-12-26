@@ -657,8 +657,9 @@ final class AppModel: ObservableObject {
     static let guitarTunings = ["standard", "half_down", "drop_d"]
     static let bassTunings = ["bass", "bass_half_down"]
 
-    /// The stems a tab can be made from in this song: the guitar (the rhythm, once the lead is apart) and the bass.
-    var tabStems: [String] { (song?.lead == true ? ["lead"] : []) + ["guitar", "bass"] }
+    /// The stems a tab can be made from in this song: the lead once it is apart (the whole guitar until then)
+    /// and the bass. A rhythm part is mostly chords, which a one-note-at-a-time tab cannot write, so it has none.
+    var tabStems: [String] { [song?.lead == true ? "lead" : "guitar", "bass"] }
 
     func tabTuningName(_ name: String) -> String {
         switch name {
@@ -709,7 +710,7 @@ final class AppModel: ObservableObject {
         Task {
             do {
                 let _: TabJob = try await helper.ask("transcribe", ["song": song.song, "stem": stem, "tuning": shownTuning])
-                watchTab(song.song)
+                watchTab(song.song, started: true)
             } catch let failure as Helper.Failure where failure.code == "empty" {
                 problem = t("Stem ini kosong, jadi tidak ada nada yang bisa ditulis.", "This stem is silent, so there are no notes to write down.")
             } catch let failure as Helper.Failure where failure.code == "not_found" {
@@ -720,9 +721,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func watchTab(_ name: String) {
+    /// Follows a tab being transcribed, and shows it when it is done. `started`: just asked for, so a
+    /// transcription already finished by the first look (a short song) is shown too.
+    private func watchTab(_ name: String, started: Bool = false) {
         Task {
-            guard var job: TabJob = try? await helper.ask("tab_status", ["song": name]), job.state == "working" else { return }
+            guard var job: TabJob = try? await helper.ask("tab_status", ["song": name]),
+                  job.state == "working" || (started && job.state != "none") else { return }
             while job.state == "working" {
                 guard song?.song == name else { return }
                 tabJob = job
@@ -970,6 +974,7 @@ final class AppModel: ObservableObject {
             applyRoute(.lead)
         }
         song?.lead = true
+        if tabStem == "guitar" { showTab("lead") } // the guitar is the rhythm now, which has no tab
         song?.guitarSplit = fresh.guitarSplit
         song?.peaks = fresh.peaks
         wave = nil
