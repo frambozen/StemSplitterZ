@@ -937,3 +937,31 @@ def test_tab_in_the_studio(app, tmp_path):
 def tabs_place(t, beats):
     """The beat a time is on, rounded."""
     return int(round(float(np.interp(t, beats, np.arange(len(beats))))))
+
+
+def test_beats_follow_a_free_intro_without_drums():
+    from stemsplitterz import beats as B
+    # An even grid, and a guitar playing eighths in a drumless intro (the first 16 beats), running 60 ms
+    # behind the grid; then the drums take over, on the grid.
+    grid = np.arange(0.5, 40, 0.5)
+    curve = np.zeros(int(41 * B.FPS))
+    for k, b in enumerate(grid):
+        late = 0.06 if k < 16 else 0.0
+        for t in (b + late, b + 0.25 + late):
+            curve[int(round(t * B.FPS))] = 1.0
+    unclear = np.arange(len(grid)) < 16
+    moved = B._follow(grid, curve, unclear)
+    assert np.all(np.abs(moved[:12] - (grid[:12] + 0.06)) < 0.015)  # onto the guitar
+    assert np.array_equal(moved[16:], grid[16:])  # the drums decide the rest
+    assert np.all(np.diff(moved) > 0)
+
+
+def test_finding_the_beats_again_keeps_beat_one(app, tmp_path):
+    drum_loop(tmp_path / "Bar.wav", seconds=12)
+    assert app.split(tmp_path / "Bar.wav")["state"] == "done"
+    line = app.ask("view", song="Bar")
+    third = line["beats"][line["downbeat"] + 2]
+    moved = app.ask("edit", song="Bar", action="beat_one", at=third - 0.01)  # beat 1 a half bar later
+    again = app.ask("edit", song="Bar", action="detect_beats")
+    one = again["beats"][again["downbeat"]::again["per_bar"]]
+    assert min(abs(b - moved["beats"][moved["downbeat"]]) for b in one) < 0.05

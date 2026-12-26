@@ -50,9 +50,9 @@ Up to eight stem tracks (Kick, Drums, Bass, Vocals, Lead guitar, Rhythm guitar, 
 
 ## Metronome and beats
 
-Beats are found in the drums and bass. Each moment, whichever of the two repeats more clearly leads; where neither does, the click keeps the song's tempo. The kick decides which half of the beat is the beat (a hi-hat or bass line often leans on the "and"), and each click lands on its kick, or on the bass note where only the bass is clear.
+Beats are found in the drums and bass. Each moment, whichever of the two repeats more clearly leads; where neither does (a guitar intro, say), the click follows the other instruments, which may play freely there, a little ahead of the song's tempo and then behind it. The kick decides which half of the beat is the beat (a hi-hat or bass line often leans on the "and"), and each click lands on its kick, or on the bass note where only the bass is clear.
 
-**Fix the beat** halves or doubles the tempo, sets the meter, takes a tapped tempo (`T`), or finds the beats again. **This is beat 1** moves the whole grid so beat 1 is exactly at the playhead.
+**Fix the beat** halves or doubles the tempo, sets the meter, takes a tapped tempo (`T`), or finds the beats again (keeping beat 1 where it was). **This is beat 1** moves the whole grid so beat 1 is exactly at the playhead.
 
 ## Cues
 

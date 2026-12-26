@@ -642,13 +642,21 @@ class Studio:
         return found
 
     def redetect(self, song: str, bpm, per_bar: int) -> dict:
-        """Find the beats again, optionally near a tapped tempo. Keeps cues and chords."""
-        kept = {k: v for k, v in self.timeline(song).items() if k in ("cues", "chords", "key")}
+        """Find the beats again, optionally near a tapped tempo. Keeps cues and chords, and the bar line
+        where it was (set with "This is beat 1", perhaps): a bar starts at the new beat nearest the old bar 1."""
+        before = self.timeline(song)
+        kept = {k: v for k, v in before.items() if k in ("cues", "chords", "key")}
         folder = self.folder(song)
         if bpm is not None:
             bpm = min(max(float(bpm), 30.0), 300.0)
         with self.timeline_lock:
             found = {**beats.detect(self._parts(folder), bpm, min(max(int(per_bar), 2), 7)), **kept}
+            old, new = before.get("beats") or [], found["beats"]
+            if old and len(new) > 1 and before.get("downbeat", 0) < len(old):
+                bar_one = old[before.get("downbeat", 0)]
+                i = int(np.argmin(np.abs(np.array(new) - bar_one)))
+                if abs(new[i] - bar_one) < 0.5 * float(np.median(np.diff(new))):
+                    found["downbeat"] = i % found["per_bar"]
             self._write_timeline(folder, found)
         return found
 

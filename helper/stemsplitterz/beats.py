@@ -13,6 +13,8 @@
    close to the local tempo (dynamic programming, after Ellis 2007), then each
    beat is evened out against its neighbours so single hits cannot rush or drag.
 4. Bar line: the beat phase with most kick, bass and chord changes.
+5. Where neither drums nor bass are clear (a guitar intro), the beats follow the other instruments,
+   which may play freely there, ahead of the song's tempo and behind it.
 """
 import numpy as np
 
@@ -278,6 +280,42 @@ def _bridge(times, clear, kicks, place=lambda beats: beats):
     return np.concatenate(out)
 
 
+def _follow(beats, curve, unclear, reach=4, taper=4):
+    """Where neither drums nor bass are clear (`unclear`, per beat), the grid carries on at the song's
+    tempo; a band playing freely there (a guitar intro) drifts ahead and behind it. Each such beat moves
+    by how far the other instruments' attacks sit off the eighth notes, `reach` beats either way (a
+    circular mean, so notes on the beat and on the "and" both count), easing back to nothing over `taper`
+    beats where the drums or bass take over."""
+    if not unclear.any() or len(beats) < 8:
+        return beats
+    peaks = np.flatnonzero((curve[1:-1] > curve[:-2]) & (curve[1:-1] >= curve[2:])) + 1
+    if not len(peaks):
+        return beats
+    strong = peaks[curve[peaks] > 0.3 * np.percentile(curve[peaks], 95)]
+    if len(strong) < 8:
+        return beats
+    index = np.arange(len(beats))
+    place = np.interp(strong / FPS, beats, index)  # each attack, in beats
+    weight = curve[strong]
+    offset = np.zeros(len(beats))
+    for i in np.flatnonzero(unclear):
+        near = np.abs(place - i) <= reach
+        if near.sum() < 4:
+            continue
+        phase = np.angle(np.sum(weight[near] * np.exp(4j * np.pi * place[near]))) / (4 * np.pi)
+        offset[i] = phase  # in beats, within a quarter of a beat either way
+    smooth = np.array([np.median(offset[max(0, i - 2):i + 3]) for i in index])
+    # ease out towards beats the drums or bass decide
+    distance = np.full(len(beats), float(taper))
+    clear_at = np.flatnonzero(~unclear)
+    if len(clear_at):
+        distance = np.minimum(taper, np.abs(index[:, None] - clear_at[None, :]).min(1))
+    smooth *= np.clip(distance / taper, 0, 1) * unclear
+    pace = np.gradient(beats)
+    moved = beats + smooth * pace
+    return moved if np.all(np.diff(moved) > 0) else beats
+
+
 def _chords(mono, beats):
     """How much the harmony changes at each beat."""
     chroma = []
@@ -381,12 +419,13 @@ def detect(stems, bpm=None, per_bar=4):
     beats = np.concatenate([before, beats, after])
     beats = beats[(beats >= 0) & (beats < seconds)]
     beats = beats[np.concatenate([[True], np.diff(beats) > 0.1])]
-
     kick = drums[:, :4].sum(1)
     bass = bass_flux[:, :8].sum(1)
-    return {"beats": [round(float(b), 4) for b in beats],
-            "downbeat": _bar_line(beats, per_bar, kick, bass, rest),
-            "per_bar": per_bar, "sure": sure}
+    downbeat = _bar_line(beats, per_bar, kick, bass, rest)  # the drums and bass decide the bar line
+    if found.any() and not found.all():
+        unclear = ~found[np.minimum((beats * FPS).astype(int), len(found) - 1)]
+        beats = _follow(beats, level(rest_onsets), unclear)  # the same beats, nudged: the bar line holds
+    return {"beats": [round(float(b), 4) for b in beats], "downbeat": downbeat, "per_bar": per_bar, "sure": sure}
 
 
 def click_track(beats, downbeat, per_bar, samples):
