@@ -236,11 +236,12 @@ def models() -> list:
     """What this Mac can split with, and whether it is on disk yet."""
     kind = default_engine()
     sw = kind == "fake" or (kind == "mlx" and importlib.util.find_spec("mlx_audio_separator") is not None)
-    from . import drums, guitar
+    from . import drums, guitar, tabs
     return [{"id": "htdemucs_6s", "available": True, "ready": True},
             {"id": "bs-roformer-sw", "available": sw, "ready": kind == "fake" or sw_ready()},
             {"id": "lead-rhythm", "available": sw, "ready": kind == "fake" or guitar.lead_ready()},
-            {"id": "drumsep", "available": sw, "ready": kind == "fake" or drums.kick_ready()}]
+            {"id": "drumsep", "available": sw, "ready": kind == "fake" or drums.kick_ready()},
+            {"id": "notes", "available": kind == "fake" or tabs.available(), "ready": kind == "fake" or tabs.ready()}]
 
 
 class ToneEngine:

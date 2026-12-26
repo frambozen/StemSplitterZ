@@ -286,6 +286,7 @@ final class AppModel: ObservableObject {
         note = t("Selesai. Keenam stem ada di ", "Finished. All six stems are in ") + song.folder
         loadVoices()
         loadWave(name)
+        loadTabs(name)
         watchKick(name)
         watchLead(name)
         if let fresh: Hello = try? await helper.ask("hello") { hello = fresh } // a model may be downloaded now
@@ -318,6 +319,7 @@ final class AppModel: ObservableObject {
 
     func goHome() {
         guard screen == .mixer, !preview else { return }
+        flushTab()
         player.pause()
         problem = nil
         screen = .start
@@ -337,6 +339,7 @@ final class AppModel: ObservableObject {
         let song: Song = try await helper.ask("song", ["song": name])
         let line: Line = try await helper.ask("view", ["song": name])
         let ready: PracticeReply = try await helper.ask("practice", ["song": name, "speed": 100, "key": 0])
+        flushTab()
         player.pause()
         practiceTask?.cancel()
         previewingClip = false
@@ -357,6 +360,7 @@ final class AppModel: ObservableObject {
         screen = .mixer
         loadVoices()
         loadWave(name)
+        loadTabs(name)
         watchKick(name)
         watchLead(name)
         // A name field must not swallow the space bar when the window appears.
@@ -631,6 +635,239 @@ final class AppModel: ObservableObject {
 
     func addCue() { edit("add_cue", ["word": t("Bagian", "Section")]) }
 
+    // MARK: - Tabs
+
+    /// The note model for tabs, when this Mac can run it.
+    var noteModel: ModelOption? { hello?.models.first { $0.id == "notes" && $0.available } }
+
+    /// The open song's tabs, by stem.
+    @Published var tabs: [String: Tab] = [:]
+    /// The stem whose tab is shown.
+    @Published var tabStem = "lead"
+    /// The tuning for a stem with no tab yet.
+    @Published var tabTuning: [String: String] = [:]
+    /// A tab being transcribed for the open song.
+    @Published var tabJob: TabJob?
+    /// The selected place, where typing a fret puts a note.
+    @Published var tabPick: TabPlace?
+    private var tabTyped: (place: TabPlace, at: Date)?
+    private var tabHistory: [(stem: String, tab: Tab?)] = []
+    private var tabSave: Task<Void, Never>?
+
+    static let guitarTunings = ["standard", "half_down", "drop_d"]
+    static let bassTunings = ["bass", "bass_half_down"]
+
+    /// The stems a tab can be made from in this song: the guitar (the rhythm, once the lead is apart) and the bass.
+    var tabStems: [String] { (song?.lead == true ? ["lead"] : []) + ["guitar", "bass"] }
+
+    func tabTuningName(_ name: String) -> String {
+        switch name {
+        case "standard": return t("Standar (E A D G B E)", "Standard (E A D G B E)")
+        case "half_down": return t("Turun setengah (E♭ A♭ D♭ G♭ B♭ E♭)", "Half step down (E♭ A♭ D♭ G♭ B♭ E♭)")
+        case "drop_d": return "Drop D (D A D G B E)"
+        case "bass": return t("Bas standar (E A D G)", "Standard bass (E A D G)")
+        case "bass_half_down": return t("Bas turun setengah (E♭ A♭ D♭ G♭)", "Bass, half step down (E♭ A♭ D♭ G♭)")
+        default: return name
+        }
+    }
+
+    /// The shown stem's tuning: its tab's, or the one chosen for its next transcription.
+    var shownTuning: String {
+        tabs[tabStem]?.tuningName ?? tabTuning[tabStem] ?? (tabStem == "bass" ? "bass" : "standard")
+    }
+
+    private static let tuningNotes = ["standard": [40, 45, 50, 55, 59, 64], "half_down": [39, 44, 49, 54, 58, 63],
+                                      "drop_d": [38, 45, 50, 55, 59, 64], "bass": [28, 33, 38, 43], "bass_half_down": [27, 32, 37, 42]]
+
+    /// The shown tab, or an empty one to write in by hand.
+    var shownTab: Tab {
+        tabs[tabStem] ?? Tab(tuningName: shownTuning, tuning: AppModel.tuningNotes[shownTuning] ?? [], notes: [])
+    }
+
+    private func loadTabs(_ name: String) {
+        tabs = [:]
+        tabPick = nil
+        tabHistory = []
+        if !tabStems.contains(tabStem) { tabStem = tabStems[0] }
+        Task {
+            guard let found: Tabs = try? await helper.ask("tabs", ["song": name]), song?.song == name else { return }
+            tabs = found.tabs
+            if tabs[tabStem] == nil, let made = tabStems.first(where: { tabs[$0] != nil }) { tabStem = made }
+            watchTab(name)
+        }
+    }
+
+    func showTab(_ stem: String) {
+        tabStem = stem
+        tabPick = nil
+    }
+
+    /// Makes a draft tab of the shown stem; it replaces what is there.
+    func transcribe() {
+        guard let song, !preview, tabJob == nil else { return }
+        let stem = tabStem
+        Task {
+            do {
+                let _: TabJob = try await helper.ask("transcribe", ["song": song.song, "stem": stem, "tuning": shownTuning])
+                watchTab(song.song)
+            } catch let failure as Helper.Failure where failure.code == "empty" {
+                problem = t("Stem ini kosong, jadi tidak ada nada yang bisa ditulis.", "This stem is silent, so there are no notes to write down.")
+            } catch let failure as Helper.Failure where failure.code == "not_found" {
+                problem = t("Stem ini belum ada di lagu ini.", "This song has no such stem yet.")
+            } catch {
+                problem = message(error)
+            }
+        }
+    }
+
+    private func watchTab(_ name: String) {
+        Task {
+            guard var job: TabJob = try? await helper.ask("tab_status", ["song": name]), job.state == "working" else { return }
+            while job.state == "working" {
+                guard song?.song == name else { return }
+                tabJob = job
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard let next: TabJob = try? await helper.ask("tab_status", ["song": name]) else { break }
+                job = next
+            }
+            tabJob = nil
+            guard song?.song == name else { return }
+            if job.state == "failed" {
+                problem = message(Helper.Failure(code: job.error ?? "internal"))
+                return
+            }
+            if let found: Tabs = try? await helper.ask("tabs", ["song": name]), song?.song == name {
+                if let stem = job.stem { remember(stem) }
+                tabs = found.tabs
+                if let stem = job.stem { tabStem = stem }
+                if hello != nil, let fresh: Hello = try? await helper.ask("hello") { hello = fresh }
+            }
+        }
+    }
+
+    /// The same notes in another tuning, each given a string and fret again; with no tab yet, the tuning for the next.
+    func chooseTuning(_ name: String) {
+        guard let song, name != shownTuning else { return }
+        guard tabs[tabStem] != nil else {
+            tabTuning[tabStem] = name
+            return
+        }
+        let stem = tabStem
+        flushTab()
+        Task {
+            do {
+                let tab: Tab = try await helper.ask("retune_tab", ["song": song.song, "stem": stem, "tuning": name])
+                guard self.song?.song == song.song else { return }
+                remember(stem)
+                tabs[stem] = tab
+                tabPick = nil
+            } catch {
+                problem = message(error)
+            }
+        }
+    }
+
+    func slot(of note: TabNote) -> Int { Int((beatPlace(note.t, line.beats) * 4).rounded()) }
+
+    private func time(ofSlot slot: Int) -> Double { beatTime(Double(slot) / 4, line.beats) }
+
+    /// The note at a place, if there is one.
+    func tabNote(at place: TabPlace) -> Int? {
+        shownTab.notes.firstIndex { $0.string == place.string && slot(of: $0) == place.slot }
+    }
+
+    func pickTab(_ place: TabPlace?) {
+        tabPick = place
+        tabTyped = nil
+    }
+
+    /// A digit typed at the selected place: the fret there. Two digits typed quickly make 10-24.
+    func typeFret(_ digit: Int) {
+        guard let place = tabPick else { return }
+        var fret = digit
+        if let typed = tabTyped, typed.place == place, Date().timeIntervalSince(typed.at) < 1,
+           let index = tabNote(at: place), shownTab.notes[index].fret * 10 + digit <= 24 {
+            fret = shownTab.notes[index].fret * 10 + digit
+        }
+        tabTyped = (place, Date())
+        changeTab { tab in
+            if let index = tab.notes.firstIndex(where: { $0.string == place.string && self.slot(of: $0) == place.slot }) {
+                tab.notes[index].fret = fret
+            } else {
+                tab.notes.append(TabNote(t: self.time(ofSlot: place.slot), string: place.string, fret: fret))
+                tab.notes.sort { ($0.t, $0.string) < ($1.t, $1.string) }
+            }
+        }
+    }
+
+    func removeTabNote() {
+        guard let place = tabPick, tabNote(at: place) != nil else { return }
+        tabTyped = nil
+        changeTab { tab in tab.notes.removeAll { $0.string == place.string && self.slot(of: $0) == place.slot } }
+    }
+
+    /// Moves the selection by 16ths and strings (up is the next higher string).
+    func moveTabPick(slots: Int, strings: Int) {
+        guard var place = tabPick else { return }
+        place.slot += slots
+        place.string = min(max(0, place.string + strings), shownTab.tuning.count - 1)
+        pickTab(place)
+        if !pulse.playing { seek(time(ofSlot: place.slot) - AppModel.edge) } // the page, and Space, follow
+    }
+
+    func undoTab() {
+        guard let last = tabHistory.popLast(), song != nil else { return }
+        tabStem = last.stem
+        tabs[last.stem] = last.tab ?? Tab(tuningName: shownTuning, tuning: AppModel.tuningNotes[shownTuning] ?? [], notes: [])
+        tabPick = nil
+        saveTab(last.stem)
+    }
+
+    private func remember(_ stem: String) {
+        tabHistory.append((stem, tabs[stem]))
+        if tabHistory.count > 100 { tabHistory.removeFirst() }
+    }
+
+    private func changeTab(_ change: (inout Tab) -> Void) {
+        let stem = tabStem
+        var tab = shownTab
+        remember(stem)
+        change(&tab)
+        tabs[stem] = tab
+        saveTab(stem)
+    }
+
+    /// Saved shortly after the last change, so typing two digits is one save.
+    private func saveTab(_ stem: String) {
+        guard let name = song?.song else { return }
+        tabSave?.cancel()
+        tabSave = Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            await writeTab(name, stem)
+        }
+    }
+
+    private func flushTab() {
+        guard let task = tabSave else { return }
+        task.cancel()
+        tabSave = nil
+        guard let name = song?.song else { return }
+        let stems = Array(tabs.keys)
+        Task { for stem in stems { await writeTab(name, stem) } }
+    }
+
+    private func writeTab(_ name: String, _ stem: String) async {
+        guard let tab = tabs[stem] else { return }
+        let payload: [String: Any] = ["tuning_name": tab.tuningName,
+                                      "notes": tab.notes.map { ["t": $0.t, "string": $0.string, "fret": $0.fret] }]
+        do {
+            let _: Tab = try await helper.ask("save_tab", ["song": name, "stem": stem, "tab": payload])
+        } catch {
+            problem = message(error)
+        }
+    }
+
     // MARK: - Guitar lead and rhythm
 
     /// The lead guitar model, when this Mac can run it.
@@ -765,6 +1002,7 @@ final class AppModel: ObservableObject {
                     "practice", ["song": name, "speed": practice.speed, "key": practice.key])
                 guard self.song?.song == name else { return }
                 self.song?.lead = false
+                if tabStem == "lead" { showTab("guitar") }
                 self.song?.guitarSplit = nil
                 self.song?.planned = fresh.planned
                 self.song?.peaks = fresh.peaks

@@ -184,6 +184,66 @@ struct Line: Decodable {
     var keyMode = ""
 }
 
+/// One note of a tab: when it starts (the time of the 16th it sits on), and where on the neck.
+/// Strings count from the lowest, 0.
+struct TabNote: Decodable, Equatable {
+    var t: Double
+    var string: Int
+    var fret: Int
+}
+
+/// A stem's tab, as transcribed and then corrected. `tuning`: each string's open note (MIDI), low to high.
+struct Tab: Decodable, Equatable {
+    var tuningName: String
+    var tuning: [Int]
+    var notes: [TabNote]
+}
+
+/// Every tab of a song, by stem ("lead", "guitar" or "bass").
+struct Tabs: Decodable {
+    let tabs: [String: Tab]
+}
+
+/// A tab being transcribed: "working" (stage "fetching" or "listening"), "done" or "failed".
+struct TabJob: Decodable {
+    let state: String
+    let stage: String
+    let progress: Double
+    let error: String?
+    let stem: String?
+}
+
+/// Where a tab is being edited: a 16th (counted from the song's first beat) on one string.
+struct TabPlace: Equatable {
+    var slot: Int
+    var string: Int
+}
+
+/// A time in beats (fractional, beat 0 at `beats[0]`), straight on past the first and last beat.
+func beatPlace(_ time: Double, _ beats: [Double]) -> Double {
+    guard beats.count > 1 else { return time * 2 } // no beats: 120 BPM
+    let n = beats.count
+    if time <= beats[0] { return (time - beats[0]) / (beats[1] - beats[0]) }
+    if time >= beats[n - 1] { return Double(n - 1) + (time - beats[n - 1]) / (beats[n - 1] - beats[n - 2]) }
+    let i = lowerBound(beats, time) // beats[i - 1] < time <= beats[i]
+    return Double(i - 1) + (time - beats[i - 1]) / (beats[i] - beats[i - 1])
+}
+
+/// The inverse of `beatPlace`.
+func beatTime(_ place: Double, _ beats: [Double]) -> Double {
+    guard beats.count > 1 else { return place / 2 }
+    let n = beats.count
+    if place <= 0 { return beats[0] + place * (beats[1] - beats[0]) }
+    if place >= Double(n - 1) { return beats[n - 1] + (place - Double(n - 1)) * (beats[n - 1] - beats[n - 2]) }
+    let i = Int(place)
+    return beats[i] + (place - Double(i)) * (beats[i + 1] - beats[i])
+}
+
+/// "E", "A", "E♭"…: the letter of a MIDI note.
+func noteLetter(_ midi: Int) -> String {
+    ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"][((midi % 12) + 12) % 12]
+}
+
 struct PracticeReply: Decodable {
     let state: String
     let progress: Double

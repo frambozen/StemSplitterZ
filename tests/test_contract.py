@@ -63,3 +63,13 @@ def test_replies_have_every_field(app, tmp_path):  # noqa: F811
     check("Cell", line["cells"][0])
     check("Chord", line["chords"][0])
     check("PracticeReply", app.ask("practice", song="Contract", speed=100, key=0))
+    check("TabJob", app.ask("tab_status", song="Contract"))
+    check("Tabs", app.ask("tabs", song="Contract"))
+    job = app.ask("transcribe", song="Contract", stem="bass", tuning="bass")
+    while job["state"] == "working":
+        job = app.ask("tab_status", song="Contract")
+    check("TabJob", job)
+    tab = app.ask("tabs", song="Contract")["tabs"]["bass"]
+    check("Tab", tab)
+    for note in tab["notes"][:3]:
+        check("TabNote", note)

@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from . import ALL_STEMS, STEMS, audio, beats, chords, drums, engine, guitar, paths, progressive, settings, voice
+from . import ALL_STEMS, STEMS, audio, beats, chords, drums, engine, guitar, paths, progressive, settings, tabs, voice
 from .practice import Practice
 
 log = logging.getLogger("stemsplitterz")
@@ -23,6 +23,7 @@ WAVE_RATE = 50  # detailed waveform peaks per second
 TIMELINE = ".ssz-timeline.json"
 GUITAR = ".ssz-guitar.json"  # how the guitar stem split into lead and rhythm
 VOICES = ".ssz-voices"  # cue names recorded in the user's own voice
+TABS = ".ssz-tabs.json"  # tabs by stem, as transcribed and then corrected
 VOICE_NAME = re.compile(r"^[0-9a-f]{24}\.wav$")
 VOICE_SECONDS = 6
 CLIP_SHORTEST, CLIP_LONGEST = 5.0, 20.0  # seconds a tone clip may last  # beats, chords and cues, editable
@@ -44,6 +45,9 @@ class Studio:
         self.guitar_jobs = {}  # song: {"state", "stage", "progress", "error", "result"}
         self.kick_model = None
         self.kick_jobs = {}  # song: {"state", "stage", "progress", "error"}
+        self.note_model = None
+        self.tab_jobs = {}  # song: {"state", "stage", "progress", "error", "stem"}
+        self.tab_lock = threading.Lock()
         self.meta_lock = threading.RLock()  # the kick and the lead split may both update a song's peaks
         self.timeline_lock = threading.Lock()
         self.practice = Practice(paths.CACHE)
@@ -449,6 +453,98 @@ class Studio:
         except Exception:
             log.exception("Kick split failed")
             job.update(state="failed", error="model" if job["stage"] == "fetching" else "internal")
+
+    # ---- tabs, transcribed from a guitar or bass stem, then corrected by hand ----------
+    def tabs(self, song: str) -> dict:
+        """Every tab of a song, by stem: {"tabs": {stem: {"tuning_name", "tuning", "notes"}}}."""
+        folder = self.folder(song)
+        try:
+            found = json.loads((folder / TABS).read_text()).get("tabs", {})
+        except (OSError, ValueError):
+            found = {}
+        return {"tabs": {stem: tab for stem, tab in found.items() if stem in tabs.STEMS}}
+
+    def _write_tab(self, folder, stem, name, notes) -> dict:
+        tab = {"tuning_name": name, "tuning": tabs.TUNINGS[name], "notes": notes}
+        with self.tab_lock:
+            try:
+                every = json.loads((folder / TABS).read_text())
+            except (OSError, ValueError):
+                every = {"tabs": {}}
+            every.setdefault("tabs", {})[stem] = tab
+            (folder / f"{TABS}.part").write_text(json.dumps(every))
+            (folder / f"{TABS}.part").replace(folder / TABS)
+        return tab
+
+    @staticmethod
+    def _tab_strings(stem):
+        return 4 if stem == "bass" else 6
+
+    def transcribe(self, song: str, stem: str, tuning: str) -> dict:
+        """Starts making a tab of `stem` ("lead", "guitar" or "bass") in `tuning`; `tab_status` follows it.
+        It replaces that stem's tab, edits and all."""
+        folder = self.folder(song)
+        if stem not in tabs.STEMS or tuning not in tabs.TUNINGS or len(tabs.TUNINGS[tuning]) != self._tab_strings(stem):
+            raise ValueError("unknown stem or tuning")
+        if not tabs.available() and engine.default_engine() != "fake":
+            raise audio.StemError("model", "the note model needs ONNX Runtime")
+        if not (folder / f"{stem}.wav").is_file():
+            raise KeyError(stem)
+        sound = sf.read(str(folder / f"{stem}.wav"), dtype="float32", always_2d=True)
+        if np.abs(sound[0]).max() < 1e-4:
+            raise audio.StemError("empty")
+        with self.lock:
+            job = self.tab_jobs.get(song)
+            if job and job["state"] == "working":
+                return dict(job)
+            job = self.tab_jobs[song] = {"state": "working", "stage": "listening", "progress": 0.0, "error": None, "stem": stem}
+        threading.Thread(target=self._transcribe, args=(song, folder, stem, tuning, sound, job), daemon=True).start()
+        return dict(job)
+
+    def tab_status(self, song: str) -> dict:
+        self.folder(song)
+        with self.lock:
+            job = self.tab_jobs.get(song)
+            return dict(job) if job else {"state": "none", "stage": "", "progress": 0.0, "error": None, "stem": None}
+
+    def _transcribe(self, song, folder, stem, tuning, sound, job):
+        try:
+            if self.note_model is None:
+                def fetching(fraction):  # the first time: download it (230 KB)
+                    job.update(stage="fetching", progress=round(float(fraction), 4))
+                fake = engine.default_engine() == "fake"
+                self.note_model = tabs.ToneNotes() if fake else tabs.NoteModel(fetching)
+            job.update(stage="listening", progress=0.0)
+            line = self.timeline(song)
+            notes = tabs.transcribe(self.note_model, sound[0].T, sound[1], line["beats"], tabs.TUNINGS[tuning],
+                                    bass=stem == "bass", step=lambda f: job.update(progress=round(float(f) * 0.9, 4)))
+            self._write_tab(folder, stem, tuning, notes)
+            job.update(state="done", progress=1.0)
+        except audio.StemError as problem:
+            log.warning("Tab failed (%s): %s", problem.code, problem)
+            job.update(state="failed", error=problem.code)
+        except Exception:
+            log.exception("Tab failed")
+            job.update(state="failed", error="model" if job["stage"] == "fetching" else "internal")
+
+    def save_tab(self, song: str, stem: str, tab: dict) -> dict:
+        """A tab as corrected in the app."""
+        folder = self.folder(song)
+        if stem not in tabs.STEMS:
+            raise ValueError("unknown stem")
+        name, notes = tabs.check(tab, self._tab_strings(stem))
+        return self._write_tab(folder, stem, name, notes)
+
+    def retune_tab(self, song: str, stem: str, tuning: str) -> dict:
+        """The same notes in another tuning, each given a string and fret again."""
+        folder = self.folder(song)
+        old = self.tabs(song)["tabs"].get(stem)
+        if old is None:
+            raise KeyError(stem)
+        if tuning not in tabs.TUNINGS or len(tabs.TUNINGS[tuning]) != self._tab_strings(stem):
+            raise ValueError("unknown tuning")
+        _, notes = tabs.check(old, self._tab_strings(stem))
+        return self._write_tab(folder, stem, tuning, tabs.retune(notes, tabs.TUNINGS[old["tuning_name"]], tabs.TUNINGS[tuning]))
 
     def export_clip(self, song: str, stem: str, start: float, end: float, path: str) -> str:
         """A few seconds of one stem, as it was split (normal speed and key), as a 24-bit WAV at `path`:

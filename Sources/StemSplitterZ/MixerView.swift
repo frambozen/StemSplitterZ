@@ -59,10 +59,11 @@ struct MixerView: View {
                 BoardView(pulse: model.pulse)
                 if !model.preview {
                     ChordsView(pulse: model.pulse)
+                    TabSheet(pulse: model.pulse)
                     CueListView()
                 }
-                Text(model.t("Pintasan: Spasi putar, Return kembali ke awal, C tambah cue, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya, ⌥-klik trek untuk membuat klip nada.",
-                             "Shortcuts: Space plays, Return goes back to the start, C adds a cue, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice, ⌥-click a track for a tone clip."))
+                Text(model.t("Pintasan: Spasi putar, Return kembali ke awal, C tambah cue, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya, ⌥-klik trek untuk membuat klip nada. Di tab: klik senar, ketik fret, Esc selesai.",
+                             "Shortcuts: Space plays, Return goes back to the start, C adds a cue, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice, ⌥-click a track for a tone clip. In the tab: click a string, type the fret, Esc lets go."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             .padding(28)

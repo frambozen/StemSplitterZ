@@ -84,6 +84,21 @@ class Helper:
     def kick_status(self, song):
         return self.studio.kick_status(song)
 
+    def tabs(self, song):
+        return self.studio.tabs(song)
+
+    def transcribe(self, song, stem, tuning):
+        return self.studio.transcribe(song, stem, tuning)
+
+    def tab_status(self, song):
+        return self.studio.tab_status(song)
+
+    def save_tab(self, song, stem, tab):
+        return self.studio.save_tab(song, stem, tab)
+
+    def retune_tab(self, song, stem, tuning):
+        return self.studio.retune_tab(song, stem, tuning)
+
     def cue_voice(self, song, index, path, key=0):
         with self.editing:
             return timeline.view(self.studio.cue_voice(song, index, path), key)

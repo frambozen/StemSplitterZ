@@ -48,6 +48,11 @@ struct StemSplitterZApp: App {
                 Button("English") { model.setLanguage("en") }
             }
         }
+        // Songsterr or Ultimate Guitar, searched for the open song, beside the mixer.
+        WindowGroup("Tab", id: "web", for: URL.self) { $url in
+            if let url { WebTabWindow(start: url) }
+        }
+        .defaultSize(width: 1000, height: 820)
     }
 
     /// Single-key shortcuts, except while someone is typing a name.
@@ -55,13 +60,13 @@ struct StemSplitterZApp: App {
         guard keys == nil else { return }
         let model = self.model
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let handled = MainActor.assumeIsolated { handleKey(event, model) }
+            let handled = MainActor.assumeIsolated { !showsWebPage(event.window) && handleKey(event, model) }
             return handled ? nil : event
         }
         // A sideways swipe moves a zoomed-in view along the song; up and down still scroll the page.
         swipes = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard model.screen == .mixer, model.zoom > 1,
+                guard model.screen == .mixer, model.zoom > 1, !showsWebPage(event.window),
                       abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 1.5 else { return false }
                 let points = event.hasPreciseScrollingDeltas ? event.scrollingDeltaX : event.scrollingDeltaX * 10
                 model.pan(to: model.viewStart - Double(points) / 900 * model.window.span)
@@ -74,6 +79,9 @@ struct StemSplitterZApp: App {
 
 @MainActor
 private func handleKey(_ event: NSEvent, _ model: AppModel) -> Bool {
+    if model.screen == .mixer, !model.preview, !(NSApp.keyWindow?.firstResponder is NSTextView), handleTabKey(event, model) {
+        return true
+    }
     let toStart = event.keyCode == 36 || event.keyCode == 76 // Return, and Enter on a number pad
     guard model.screen == .mixer, !event.isARepeat,
           !model.preview || event.charactersIgnoringModifiers == " " || toStart,
@@ -104,6 +112,31 @@ private func handleKey(_ event: NSEvent, _ model: AppModel) -> Bool {
     case "0": model.zoomToFit()
     case "g": model.gridOn.toggle()
     default: return false
+    }
+    return true
+}
+
+/// Editing a tab: with a place selected, digits write the fret there, Delete removes the note,
+/// the arrows move along the song and across the strings, and Esc lets go. ⌘Z undoes.
+@MainActor
+private func handleTabKey(_ event: NSEvent, _ model: AppModel) -> Bool {
+    let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "z" {
+        model.undoTab()
+        return true
+    }
+    guard model.tabPick != nil, mods.subtracting(.shift).isEmpty else { return false }
+    switch event.keyCode {
+    case 53: model.pickTab(nil) // Esc
+    case 51, 117: model.removeTabNote() // Delete, forward delete
+    case 123: model.moveTabPick(slots: mods.contains(.shift) ? -4 : -1, strings: 0) // left; with Shift a beat
+    case 124: model.moveTabPick(slots: mods.contains(.shift) ? 4 : 1, strings: 0)
+    case 126: model.moveTabPick(slots: 0, strings: 1) // up: the next higher string
+    case 125: model.moveTabPick(slots: 0, strings: -1)
+    default:
+        guard !event.isARepeat, let key = event.charactersIgnoringModifiers, key.count == 1,
+              let digit = Int(key), mods.isEmpty else { return false }
+        model.typeFret(digit)
     }
     return true
 }

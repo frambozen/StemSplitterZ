@@ -469,7 +469,7 @@ def test_bs_roformer_download_is_checked(tmp_path, monkeypatch):
 
 def test_choosing_the_splitting_model(app, tmp_path):
     hello = app.ask("hello")
-    assert [m["id"] for m in hello["models"]] == ["htdemucs_6s", "bs-roformer-sw", "lead-rhythm", "drumsep"]
+    assert [m["id"] for m in hello["models"]] == ["htdemucs_6s", "bs-roformer-sw", "lead-rhythm", "drumsep", "notes"]
     assert hello["settings"]["model"] == "htdemucs_6s"
     assert app.ask("save_settings", change={"model": "nonsense"}) == {"error": "bad_request"}
     assert app.ask("save_settings", change={"model": "bs-roformer-sw"})["model"] == "bs-roformer-sw"
@@ -785,3 +785,105 @@ def test_merge_lead_and_rhythm_back_into_one_guitar(app, tmp_path):
     assert app.ask("practice", song="Merge", speed=100, key=0)["files"][7] == ""
     assert app.ask("guitar_status", song="Merge")["state"] == "none"
     assert split_guitar(app, "Merge", "stereo")["state"] == "done"  # and it can be split again
+
+
+def test_tab_fingering_follows_the_hand():
+    from stemsplitterz import tabs
+    # Sweet Child O' Mine's intro riff in E-flat tuning, as players finger it: D12 B15 G14 G12 E15 G14 E14 G14.
+    tuning = tabs.TUNINGS["half_down"]
+    riff = [(2, 12), (4, 15), (3, 14), (3, 12), (5, 15), (3, 14), (5, 14), (3, 14)]
+    pitches = [tuning[s] + f for s, f in riff] * 2
+    assert tabs.fingering(pitches, tuning) == riff * 2
+    # An open string near the nut is fine: Lapang Dada's opening lick, G2 G4 G4 G4 G2 G0.
+    lick = [(3, 2), (3, 4), (3, 4), (3, 4), (3, 2), (3, 0)]
+    standard = tabs.TUNINGS["standard"]
+    assert tabs.fingering([standard[s] + f for s, f in lick], standard, [False, True, False, False, True, False]) == lick
+    # The same notes in another tuning keep their pitches.
+    notes = [{"t": i * 0.25, "string": s, "fret": f} for i, (s, f) in enumerate(riff)]
+    moved = tabs.retune(notes, tuning, tabs.TUNINGS["standard"])
+    assert [standard[n["string"]] + n["fret"] for n in moved] == [tuning[s] + f for s, f in riff]
+
+
+def test_tab_stays_on_the_neck():
+    from stemsplitterz import tabs
+    standard = tabs.TUNINGS["standard"]
+    # Sweet Child O' Mine, bars 23-24, and an overtone (E6) that only a 24th fret could play. Left in,
+    # it took the hand up to D18 and A23 for notes that are G13 and B9.
+    phrase = [75, 75, 68, 73, 73, 68, 75, 68, 77, 77, 68, 78, 68, 77, 68, 66, 68, 66, 68]
+    heard = phrase[:13] + [88] + phrase[13:]
+    assert max(f for _, f in tabs.fingering(heard, standard, None, 24)) >= 23
+    kept = [p for p in heard if tabs.playable(p, standard)]
+    assert kept == phrase
+    places = tabs.fingering(kept, standard)
+    assert max(f for _, f in places) <= 14 and all(s >= 3 for s, _ in places)
+    assert not tabs.playable(tabs.TUNINGS["bass"][-1] + 21, tabs.TUNINGS["bass"], bass=True)
+
+
+def test_tab_notes_drift_back_onto_the_grid():
+    from stemsplitterz import tabs
+    slots = np.array([0, 2, 4, 6, 8, 10, 12, 14] * 12) + np.repeat(np.arange(12) * 16, 8)
+    drift = np.linspace(0, 1.4, len(slots))  # a band slowly falling behind a steady grid
+    assert not np.array_equal(np.round(slots + drift), slots)
+    assert np.array_equal(np.round(tabs.follow(slots + drift)), slots)
+    beats = np.arange(0, 20, 0.5) + 0.1
+    for t in (-0.3, 0.1, 3.37, 19.6, 21.0):
+        assert abs(tabs.time_at(tabs.position(t, beats), beats) - t) < 1e-9
+
+
+def test_tab_note_decoding():
+    from stemsplitterz import tabs
+    note, onset = np.zeros((300, 88), np.float32), np.zeros((300, 88), np.float32)
+    for start, key in ((20, 43), (80, 47), (140, 50)):  # E4, G#4, B4 (MIDI 64, 68, 71), 0.7 s each
+        note[start:start + 60, key - 0] = 0.8
+        onset[start + 1, key] = 0.9
+    found = tabs.decode(note, onset, 75, 1400)
+    assert [n[2] for n in found] == [64, 68, 71]
+    assert all(abs(n[0] - s * tabs.HOP / tabs.RATE) < 0.03 for n, s in zip(found, (21, 81, 141)))
+
+
+def test_tab_in_the_studio(app, tmp_path):
+    drum_loop(tmp_path / "Tabbed.wav", seconds=12)
+    assert app.split(tmp_path / "Tabbed.wav")["state"] == "done"
+    folder = ROOT / "out" / "Tabbed"
+    beats = app.ask("view", song="Tabbed")["beats"]
+    # A melody in the guitar, one note on each beat.
+    melody = [64, 67, 71, 76, 71, 67] * 10
+    sound = np.zeros(12 * RATE)
+    for start, end, pitch in zip(beats, beats[1:], melody):
+        t = np.arange(int((end - start) * 0.9 * RATE)) / RATE
+        a = int(start * RATE)
+        sound[a:a + len(t)] += 0.4 * np.sin(2 * np.pi * 440 * 2 ** ((pitch - 69) / 12) * t)
+    sf.write(str(folder / "guitar.wav"), np.stack([sound, sound], 1), RATE, subtype="PCM_24")
+
+    assert app.ask("tabs", song="Tabbed") == {"tabs": {}}
+    assert app.ask("tab_status", song="Tabbed")["state"] == "none"
+    job = app.ask("transcribe", song="Tabbed", stem="guitar", tuning="standard")
+    while job["state"] == "working":
+        time.sleep(0.05)
+        job = app.ask("tab_status", song="Tabbed")
+    assert job["state"] == "done" and job["stem"] == "guitar"
+    tab = app.ask("tabs", song="Tabbed")["tabs"]["guitar"]
+    assert tab["tuning_name"] == "standard" and tab["tuning"] == [40, 45, 50, 55, 59, 64]
+    heard = [(tabs_place(n["t"], beats), tab["tuning"][n["string"]] + n["fret"]) for n in tab["notes"]]
+    expected = list(zip(range(len(beats) - 1), melody))
+    assert sum(1 for x in expected if x in heard) >= 0.9 * len(expected) and len(heard) <= len(expected) + 3
+    assert max(n["fret"] for n in tab["notes"]) - min(n["fret"] for n in tab["notes"]) <= 5  # one hand position
+
+    # Corrected by hand, then fingered again for another tuning; each note keeps its pitch.
+    fixed = {"tuning_name": "standard", "notes": tab["notes"][:5] + [{"t": beats[20], "string": 0, "fret": 3}]}
+    saved = app.ask("save_tab", song="Tabbed", stem="guitar", tab=fixed)
+    assert len(saved["notes"]) == 6 and app.ask("tabs", song="Tabbed")["tabs"]["guitar"] == saved
+    retuned = app.ask("retune_tab", song="Tabbed", stem="guitar", tuning="half_down")
+    assert [39 + [0, 5, 10, 15, 19, 24][n["string"]] + n["fret"] for n in retuned["notes"]] == \
+        [40 + [0, 5, 10, 15, 19, 24][n["string"]] + n["fret"] for n in saved["notes"]]
+
+    assert app.ask("save_tab", song="Tabbed", stem="guitar", tab={"tuning_name": "standard", "notes": [{"t": 1, "string": 6, "fret": 1}]}) == {"error": "bad_request"}
+    assert app.ask("save_tab", song="Tabbed", stem="guitar", tab={"tuning_name": "bass", "notes": []}) == {"error": "bad_request"}
+    assert app.ask("transcribe", song="Tabbed", stem="vocals", tuning="standard") == {"error": "bad_request"}
+    assert app.ask("transcribe", song="Tabbed", stem="lead", tuning="standard") == {"error": "not_found"}
+    assert app.ask("retune_tab", song="Tabbed", stem="bass", tuning="bass") == {"error": "not_found"}
+
+
+def tabs_place(t, beats):
+    """The beat a time is on, rounded."""
+    return int(round(float(np.interp(t, beats, np.arange(len(beats))))))

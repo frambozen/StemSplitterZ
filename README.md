@@ -1,6 +1,6 @@
 # StemSplitterZ
 
-A native Mac app that splits a song into stems (drums, bass, vocals, guitar, piano, other, and optionally the kick and the lead guitar on their own), with a mixer, metronome, cues in a recorded or spoken voice, chord chart, speed and key change, and separate audio outputs for the stage. Songs are never uploaded: splitting runs on your Mac.
+A native Mac app that splits a song into stems (drums, bass, vocals, guitar, piano, other, and optionally the kick and the lead guitar on their own), with a mixer, metronome, cues in a recorded or spoken voice, chord chart, editable guitar and bass tab, speed and key change, and separate audio outputs for the stage. Songs are never uploaded: splitting runs on your Mac.
 
 ## Install
 
@@ -58,6 +58,16 @@ Beats are found in the drums and bass. Each moment, whichever of the two repeats
 
 Add a cue at the playhead (`C`, snapped to the nearest beat within a second), or add one and record its voice straight away (`R`, up to 6 seconds; the music pauses while you speak). In the cue list, each cue has a name, a time to the millisecond (type `1:05.250`, or move it to the previous or next beat, or to the playhead), and its voice: a recording of your own, or its name spoken by macOS. With **Voice** on, a cue is announced a bar before it.
 
+## Tab
+
+Below the chords, a tab of the lead guitar, the rhythm guitar (the whole guitar, when it is not split) or the bass, eight bars a page on the song's own bars, with the rhythm written under it (stems, beams and rests, as in standard notation). **Transcribe** makes a draft from that stem in a few seconds (Apple silicon; the 230 KB note model is downloaded the first time): the notes it hears, as one melody line on the 16ths of the beat grid, each on the string and fret a hand would most likely use. Choose the tuning first (standard, half a step down, drop D; for bass, standard or half a step down); changing it afterwards keeps the notes and fingers them again.
+
+It is a draft, to find the notes on the neck, then correct by ear: click a string at a 16th and type the fret (two digits quickly for 10-24), Delete removes a note, the arrows move (Shift+arrow a beat), Esc lets go, ⌘Z undoes. Corrections are saved as you go; Transcribe again replaces them (⌘Z brings them back). Each note keeps its time, so it stays in place if the beat is fixed later. The tab keeps only when each note starts, so the rhythm shows each note lasting until the next one, within its beat; a note on a beat with nothing after it becomes a quarter, half or whole note.
+
+**Find tab online** opens Songsterr or Ultimate Guitar in a window of its own, searched for the open song's name (without tags such as "(Lyrics)"), to compare with the draft or play along from a tab players have checked. It works like a browser: you can sign in, and the button beside the page opens it in your own browser.
+
+Checked against tabs players verified by playing them: on two openings (Lapang Dada and Sweet Child O' Mine), 77-80% of the notes came out on the right 16th, string and fret. What it misses: chords and double stops (one note at a time), bends, slides, ties and triplets. Where there are no drums, players drift against the beat grid; the transcription follows that drift so notes still land on their 16ths. Which stem holds a part is not always obvious: the lead model can leave a low riff in the rhythm guitar, so try both.
+
 ## Tone clips
 
 Option-click a stem's track to put a 10-second clip there; drag it to move it, drag its edges to make it 5-20 seconds long. Space plays the clip on a loop, its stem alone with no click or cues; the export button saves it, as the stem was split, as a 24-bit WAV. A clip of the lead or rhythm guitar is what an amp-capture search by audio (such as TONE3000's) takes. It is not a NAM capture itself, which needs the dry guitar that a recording does not have.
@@ -66,7 +76,7 @@ Option-click a stem's track to put a 10-second clip there; drag it to move it, d
 
 Each stem, the metronome and the cues have an output picker. Open **Audio outputs** to choose the interface, press **Stage setup** (cues and click to 3-4; with two outputs, left, and music right), then **Test outputs**. If the output for click or cues disappears they go silent, never to the main speakers. **Save this mix** writes one file channel per output.
 
-Keys: Space play (or play a tone clip), Return back to the start, C add cue, R add cue and record its voice, 1-9 jump to a cue, L loop the section, M click, V cue voice, T tap tempo, [ and ] speed, = and - zoom, 0 whole song, G grid, Esc remove a tone clip, Option-click a track for a tone clip.
+Keys: Space play (or play a tone clip), Return back to the start, C add cue, R add cue and record its voice, 1-9 jump to a cue, L loop the section, M click, V cue voice, T tap tempo, [ and ] speed, = and - zoom, 0 whole song, G grid, Esc remove a tone clip, Option-click a track for a tone clip. In the tab, with a place selected: digits the fret, Delete remove, arrows move, Esc let go, ⌘Z undo.
 
 ## Where things are kept
 
@@ -80,6 +90,7 @@ Each song is a folder in `~/Music/StemSplitterZ`:
 | `.ssz-timeline.json` | Beats, chords and cues |
 | `.ssz-voices/` | Cue voices you recorded |
 | `.ssz-guitar.json` | How the guitar was split into lead and rhythm |
+| `.ssz-tabs.json` | The tabs, by stem, with your corrections |
 
 Models, settings and the speed and key cache live in `~/Library/Application Support/StemSplitterZ`; the log is `~/Library/Logs/StemSplitterZ.log`.
 
@@ -107,6 +118,7 @@ Sources/CStemSplitterZAudio/           helper/stemsplitterz/
 | `beats.py`, `chords.py` | Detection |
 | `engine.py`, `progressive.py` | Splitting (htdemucs_6s or BS-RoFormer SW), in parts that can be heard straight away |
 | `drums.py`, `guitar.py` | The kick off the drums; the lead off the guitar (by model or by the stereo mix) |
+| `tabs.py` | Notes from a stem (Basic Pitch's model on ONNX Runtime), on the beat grid, with strings and frets |
 | `checkpoint.py` | Reading PyTorch checkpoints without PyTorch |
 | `practice.py` | Speed and key |
 | `ytdlp.py` | Downloading a song from a URL |
@@ -135,13 +147,15 @@ cd helper && "$PY" -m stemsplitterz selftest          # the real model on a synt
 
 Agreed: MIDI export; count-in in saved mixes; splitting from an audio stream (live input, or a stream you are allowed to record).
 
-Ideas: guitar tabs and a vocal melody sheet from the separated stems; finding the closest amp captures for a tone clip, and playing along through one; video file import; slash, sus2 and add9 chords; watch folder; replacing the Python helper with Swift.
+Ideas: a vocal melody sheet; chords and bends in tabs, and tab export (Guitar Pro, MusicXML); finding the closest amp captures for a tone clip, and playing along through one; video file import; slash, sus2 and add9 chords; watch folder; replacing the Python helper with Swift.
 
 ## Third-party components
 
 | Component | Licence |
 | --- | --- |
 | Demucs, demucs-mlx, MLX, mlx-audio-separator, Signalsmith Stretch, python-stretch | MIT |
+| Basic Pitch (note model, and its note decoding ported to `tabs.py`) | Apache 2.0 |
+| ONNX Runtime | MIT |
 | yt-dlp | Unlicense |
 | PyTorch (Intel only) | BSD-style |
 | libsndfile, soxr | LGPL 2.1 |

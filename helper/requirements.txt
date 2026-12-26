@@ -7,5 +7,7 @@ yt-dlp
 demucs-mlx==1.6.1; sys_platform == "darwin" and platform_machine == "arm64"
 # Apple silicon, optional "High quality" model: BS-RoFormer SW on MLX. engine.py relies on this version.
 mlx-audio-separator==0.1.20; sys_platform == "darwin" and platform_machine == "arm64"
+# Apple silicon: the note model for tabs (Basic Pitch's, downloaded when first used). tabs.py relies on this version.
+onnxruntime==1.32.0; sys_platform == "darwin" and platform_machine == "arm64"
 # Intel: PyTorch on the CPU.
 demucs==4.1.0; sys_platform == "darwin" and platform_machine == "x86_64"
