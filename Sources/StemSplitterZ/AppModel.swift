@@ -822,9 +822,34 @@ final class AppModel: ObservableObject {
     func undoTab() {
         guard let last = tabHistory.popLast(), song != nil else { return }
         tabStem = last.stem
-        tabs[last.stem] = last.tab ?? Tab(tuningName: shownTuning, tuning: AppModel.tuningNotes[shownTuning] ?? [], notes: [])
         tabPick = nil
-        saveTab(last.stem)
+        if let tab = last.tab {
+            tabs[last.stem] = tab
+            saveTab(last.stem)
+        } else { // there was no tab before: none again
+            tabs[last.stem] = nil
+            removeTab(last.stem)
+        }
+    }
+
+    /// Deletes the shown stem's tab (⌘Z brings it back). The section is a slim bar again.
+    func deleteTab() {
+        guard tabs[tabStem] != nil else { return }
+        let stem = tabStem
+        remember(stem)
+        tabs[stem] = nil
+        tabPick = nil
+        removeTab(stem)
+    }
+
+    private func removeTab(_ stem: String) {
+        guard let name = song?.song else { return }
+        tabSave?.cancel()
+        tabSave = nil
+        Task {
+            do { let _: Tabs = try await helper.ask("delete_tab", ["song": name, "stem": stem]) }
+            catch { problem = message(error) }
+        }
     }
 
     private func remember(_ stem: String) {

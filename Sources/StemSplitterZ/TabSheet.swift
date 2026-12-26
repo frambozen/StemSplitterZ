@@ -1,25 +1,30 @@
 import SwiftUI
 
 /// A stem's tab, eight bars a page on the song's own bars, below the chords. A transcribed draft to
-/// correct: click a string at a 16th and type the fret.
+/// correct: click a string at a 16th and type the fret. Until a stem has a tab, only a slim bar shows:
+/// transcribe it, or find a tab online.
 struct TabSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var pulse: Pulse
+    @State private var deleting = false
 
     var body: some View {
         let perBar = max(1, model.line.perBar)
         let page = max(0, bar(perBar)) / 8
+        let made = model.tabs[model.tabStem] != nil
         VStack(alignment: .leading, spacing: 0) {
-            header(page: page, perBar: perBar)
+            header(page: page, perBar: perBar, made: made)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-            Divider()
-            VStack(spacing: 0) {
-                TabRow(firstBar: page * 8, pulse: pulse)
-                TabRow(firstBar: page * 8 + 4, pulse: pulse)
+            if made {
+                Divider()
+                VStack(spacing: 0) {
+                    TabRow(firstBar: page * 8, pulse: pulse)
+                    TabRow(firstBar: page * 8 + 4, pulse: pulse)
+                }
+                .padding(.vertical, 6)
             }
-            .padding(.vertical, 6)
             Text(hint).font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
@@ -36,7 +41,7 @@ struct TabSheet: View {
         return pulse.beat < model.line.downbeat ? 0 : (pulse.beat - model.line.downbeat) / perBar
     }
 
-    private func header(page: Int, perBar: Int) -> some View {
+    private func header(page: Int, perBar: Int, made: Bool) -> some View {
         HStack(spacing: 12) {
             Text("Tab").font(.headline)
             Picker("", selection: Binding(get: { model.tabStem }, set: { model.showTab($0) })) {
@@ -67,6 +72,16 @@ struct TabSheet: View {
                 .help(model.noteModel == nil ? model.t("Perlu Mac dengan Apple silicon.", "Needs a Mac with Apple silicon.")
                       : model.tabs[model.tabStem] == nil ? model.t("Membuat draf tab dari stem ini.", "Makes a draft tab from this stem.")
                       : model.t("Menggantikan tab ini, termasuk perbaikannya (⌘Z membatalkan).", "Replaces this tab, corrections and all (⌘Z undoes it)."))
+                if made {
+                    Button { deleting = true } label: { Image(systemName: "trash") }
+                        .help(model.t("Hapus tab ini", "Delete this tab"))
+                        .confirmationDialog(model.t("Hapus tab \(stemName(model.tabStem))?", "Delete the \(stemName(model.tabStem)) tab?"),
+                                            isPresented: $deleting) {
+                            Button(model.t("Hapus", "Delete"), role: .destructive) { model.deleteTab() }
+                        } message: {
+                            Text(model.t("Termasuk perbaikannya. ⌘Z mengembalikannya.", "Corrections and all. ⌘Z brings it back."))
+                        }
+                }
             }
             Spacer()
             Menu {
@@ -79,14 +94,16 @@ struct TabSheet: View {
             .fixedSize()
             .help(model.t("Buka tab lagu ini di Songsterr atau Ultimate Guitar, di jendela tersendiri.",
                           "Look up this song's tab on Songsterr or Ultimate Guitar, in a window of its own."))
-            Button { turn(to: page - 1, perBar) } label: { Image(systemName: "chevron.left") }
-                .disabled(page == 0)
-                .help(model.t("8 birama sebelumnya", "Previous 8 bars"))
-            Text(model.t("Birama \(page * 8 + 1)–\(page * 8 + 8)", "Bars \(page * 8 + 1)–\(page * 8 + 8)"))
-                .monospacedDigit().foregroundStyle(.secondary)
-            Button { turn(to: page + 1, perBar) } label: { Image(systemName: "chevron.right") }
-                .disabled(model.line.beats.count <= model.line.downbeat + (page + 1) * 8 * perBar)
-                .help(model.t("8 birama berikutnya", "Next 8 bars"))
+            if made {
+                Button { turn(to: page - 1, perBar) } label: { Image(systemName: "chevron.left") }
+                    .disabled(page == 0)
+                    .help(model.t("8 birama sebelumnya", "Previous 8 bars"))
+                Text(model.t("Birama \(page * 8 + 1)–\(page * 8 + 8)", "Bars \(page * 8 + 1)–\(page * 8 + 8)"))
+                    .monospacedDigit().foregroundStyle(.secondary)
+                Button { turn(to: page + 1, perBar) } label: { Image(systemName: "chevron.right") }
+                    .disabled(model.line.beats.count <= model.line.downbeat + (page + 1) * 8 * perBar)
+                    .help(model.t("8 birama berikutnya", "Next 8 bars"))
+            }
         }
     }
 
@@ -105,8 +122,8 @@ struct TabSheet: View {
 
     private var hint: String {
         if model.tabs[model.tabStem] == nil && model.tabJob == nil {
-            return model.t("Belum ada tab. Tulis tab membuat draf dari stem ini; atau klik senar dan ketik fret untuk menulis sendiri.",
-                           "No tab yet. Transcribe makes a draft from this stem; or click a string and type the fret to write your own.")
+            return model.t("Belum ada tab untuk bagian ini. Tulis tab membuat draf dari stem-nya, atau cari tab online.",
+                           "No tab for this part yet. Transcribe makes a draft from its stem, or find a tab online.")
         }
         return model.t("Draf otomatis, jadi periksa dengan telinga. Klik senar pada satu ketukan 1/16, ketik fret (dua angka untuk 10–24), Delete menghapus, panah berpindah (Shift: satu ketukan), Esc selesai, ⌘Z batal.",
                        "An automatic draft: check it by ear. Click a string at a 16th, type the fret (two digits for 10–24), Delete removes, arrows move (Shift: a beat), Esc lets go, ⌘Z undoes.")

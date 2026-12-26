@@ -933,6 +933,12 @@ def test_tab_in_the_studio(app, tmp_path):
     assert app.ask("transcribe", song="Tabbed", stem="lead", tuning="standard") == {"error": "not_found"}
     assert app.ask("retune_tab", song="Tabbed", stem="bass", tuning="bass") == {"error": "not_found"}
 
+    # Deleted: the song has no guitar tab any more; deleting again is harmless.
+    assert app.ask("delete_tab", song="Tabbed", stem="guitar") == {"tabs": {}}
+    assert app.ask("tabs", song="Tabbed") == {"tabs": {}}
+    assert app.ask("delete_tab", song="Tabbed", stem="guitar") == {"tabs": {}}
+    assert app.ask("delete_tab", song="Tabbed", stem="vocals") == {"error": "bad_request"}
+
 
 def tabs_place(t, beats):
     """The beat a time is on, rounded."""

@@ -535,6 +535,21 @@ class Studio:
         name, notes = tabs.check(tab, self._tab_strings(stem))
         return self._write_tab(folder, stem, name, notes)
 
+    def delete_tab(self, song: str, stem: str) -> dict:
+        """A stem's tab gone; the song's other tabs, as `tabs` gives them."""
+        folder = self.folder(song)
+        if stem not in tabs.STEMS:
+            raise ValueError("unknown stem")
+        with self.tab_lock:
+            try:
+                every = json.loads((folder / TABS).read_text())
+            except (OSError, ValueError):
+                every = {"tabs": {}}
+            if every.get("tabs", {}).pop(stem, None) is not None:
+                (folder / f"{TABS}.part").write_text(json.dumps(every))
+                (folder / f"{TABS}.part").replace(folder / TABS)
+        return self.tabs(song)
+
     def retune_tab(self, song: str, stem: str, tuning: str) -> dict:
         """The same notes in another tuning, each given a string and fret again."""
         folder = self.folder(song)

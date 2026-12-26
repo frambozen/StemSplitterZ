@@ -96,6 +96,9 @@ class Helper:
     def save_tab(self, song, stem, tab):
         return self.studio.save_tab(song, stem, tab)
 
+    def delete_tab(self, song, stem):
+        return self.studio.delete_tab(song, stem)
+
     def retune_tab(self, song, stem, tuning):
         return self.studio.retune_tab(song, stem, tuning)
 
