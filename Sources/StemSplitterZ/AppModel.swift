@@ -344,6 +344,7 @@ final class AppModel: ObservableObject {
         practiceTask?.cancel()
         previewingClip = false
         clip = nil
+        tempoPoint = nil
         family += 1 // its own, so the kick, once split off, can take over with no gap
         self.song = song
         self.line = line
@@ -1243,6 +1244,40 @@ final class AppModel: ObservableObject {
         while index < edges.count - 2, edges[index + 1] <= time + 0.001 { index += 1 }
         return edges[index + 1] - edges[index] > 0.25 ? edges[index]...edges[index + 1] : nil
     }
+
+    // MARK: - A tempo from a bar, by hand
+
+    /// Where a new tempo is to start (a bar line, the one nearest where the metronome track was
+    /// Option-clicked), the tempo, and the last bar it runs to.
+    struct TempoPoint: Equatable {
+        var bar: Int
+        var t: Double
+        var bpm: Int
+        var until: Int
+    }
+
+    @Published var tempoPoint: TempoPoint?
+
+    /// A new tempo from the bar line nearest `time`: at first the tempo there, up to the next tempo mark.
+    func makeTempoPoint(at time: Double) {
+        let beats = line.beats, perBar = max(1, line.perBar)
+        guard !preview, beats.count > perBar else { return }
+        let lines = Array(stride(from: line.downbeat, to: beats.count - 1, by: perBar))
+        guard let index = lines.min(by: { abs(beats[$0] - time) < abs(beats[$1] - time) }) else { return }
+        let bar = (index - line.downbeat) / perBar + 1
+        let lastBar = (beats.count - 1 - line.downbeat) / perBar + 1
+        let next = line.tempos.first { $0.bar > bar }?.bar ?? lastBar + 1
+        let bpm = tempo(at: beats[index] + AppModel.edge, line) ?? line.bpm
+        tempoPoint = TempoPoint(bar: bar, t: beats[index], bpm: Int(bpm.rounded()), until: max(bar, next - 1))
+    }
+
+    func applyTempoPoint() {
+        guard let point = tempoPoint else { return }
+        edit("set_tempo", ["from_bar": point.bar, "to_bar": max(point.bar, point.until), "bpm": point.bpm])
+        tempoPoint = nil
+    }
+
+    func removeTempoPoint() { tempoPoint = nil }
 
     // MARK: - Tone clips
 

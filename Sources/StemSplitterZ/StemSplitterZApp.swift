@@ -96,6 +96,10 @@ private func handleKey(_ event: NSEvent, _ model: AppModel) -> Bool {
         model.removeClip()
         return true
     }
+    if event.keyCode == 53, model.tempoPoint != nil { // Esc
+        model.removeTempoPoint()
+        return true
+    }
     switch key {
     case " ": if model.clip != nil { model.toggleClipPreview() } else { model.togglePlay() }
     case "c": model.addCue()

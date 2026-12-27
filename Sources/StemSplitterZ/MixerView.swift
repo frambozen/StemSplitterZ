@@ -62,8 +62,8 @@ struct MixerView: View {
                     TabSheet(pulse: model.pulse)
                     CueListView()
                 }
-                Text(model.t("Pintasan: Spasi putar, Return kembali ke awal, C tambah cue, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya, ⌥-klik trek untuk membuat klip nada. Di tab: klik senar, ketik fret, Esc selesai.",
-                             "Shortcuts: Space plays, Return goes back to the start, C adds a cue, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice, ⌥-click a track for a tone clip. In the tab: click a string, type the fret, Esc lets go."))
+                Text(model.t("Pintasan: Spasi putar, Return kembali ke awal, C tambah cue, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya, ⌥-klik trek untuk membuat klip nada, atau trek metronom untuk tempo baru dari bar itu. Di tab: klik senar, ketik fret, Esc selesai.",
+                             "Shortcuts: Space plays, Return goes back to the start, C adds a cue, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice, ⌥-click a track for a tone clip, or the metronome track for a new tempo from that bar. In the tab: click a string, type the fret, Esc lets go."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             .padding(28)
@@ -116,7 +116,13 @@ struct BoardView: View {
         VStack(spacing: 0) {
             track(height: 64) { CueControls() } content: { CueRail(pulse: pulse, window: window) }
             Divider()
-            track(height: 64) { ClickControls() } content: { BeatRuler(line: model.line, window: window) }
+            track(height: 64, tempo: true) { ClickControls() } content: {
+                BeatRuler(line: model.line, window: window)
+                    .overlay { if let point = model.tempoPoint { TempoPointMarker(point: point, window: window) } }
+            }
+            if let point = model.tempoPoint {
+                TempoPointBar(point: point, window: window) // on a line of its own, like a tone clip's
+            }
             ForEach(Source.lanes.filter { ($0 != .kick || model.showsKick) && ($0 != .lead || model.showsLead) }) { stem in
                 Divider()
                 track(height: 72, stem: stem) { StemControls(stem: stem) } content: {
@@ -179,21 +185,23 @@ struct BoardView: View {
     }
 
     private func track<Controls: View, Content: View>(
-        height: CGFloat, stem: Source? = nil, @ViewBuilder controls: () -> Controls, @ViewBuilder content: () -> Content
+        height: CGFloat, stem: Source? = nil, tempo: Bool = false,
+        @ViewBuilder controls: () -> Controls, @ViewBuilder content: () -> Content
     ) -> some View {
         HStack(spacing: 0) {
             controls().padding(.horizontal, 12).frame(width: controlWidth)
-            content().frame(maxWidth: .infinity).contentShape(Rectangle()).modifier(SeekByClick(stem: stem))
+            content().frame(maxWidth: .infinity).contentShape(Rectangle()).modifier(SeekByClick(stem: stem, tempo: tempo))
         }
         .frame(height: height)
     }
 }
 
 /// Clicking a track moves the song there; dragging a zoomed-in track moves the view along.
-/// Option-clicking a stem's track makes a tone clip there.
+/// Option-clicking a stem's track makes a tone clip there, and the metronome's a new tempo from the bar there.
 private struct SeekByClick: ViewModifier {
     @EnvironmentObject private var model: AppModel
     var stem: Source? = nil
+    var tempo = false
     @State private var width: CGFloat = 1
     @State private var dragFrom: Double?
 
@@ -206,7 +214,13 @@ private struct SeekByClick: ViewModifier {
             })
             .onTapGesture { place in
                 let time = model.window.time(Double(place.x), Double(width))
-                if let stem, NSEvent.modifierFlags.contains(.option) { model.makeClip(on: stem, at: time) } else { model.seek(time) }
+                if NSEvent.modifierFlags.contains(.option), let stem {
+                    model.makeClip(on: stem, at: time)
+                } else if NSEvent.modifierFlags.contains(.option), tempo {
+                    model.makeTempoPoint(at: time)
+                } else {
+                    model.seek(time)
+                }
             }
             .gesture(DragGesture(minimumDistance: 4)
                 .onChanged { drag in
@@ -220,6 +234,71 @@ private struct SeekByClick: ViewModifier {
                     if dragFrom != nil { NSCursor.arrow.set() }
                     dragFrom = nil
                 })
+    }
+}
+
+/// Where a new tempo is to start, on the metronome track.
+struct TempoPointMarker: View {
+    let point: AppModel.TempoPoint
+    let window: TimeWindow
+
+    var body: some View {
+        GeometryReader { box in
+            let x = window.x(point.t, Double(box.size.width))
+            if x >= -2 && x <= Double(box.size.width) + 2 {
+                Rectangle().fill(Color.accentColor).frame(width: 2, height: box.size.height).offset(x: x - 1)
+            }
+        }
+        .allowsHitTesting(false)
+        .clipped()
+    }
+}
+
+/// The new tempo, from its bar to the last bar it runs to, on a line under the metronome track:
+/// Return or the check mark sets it (as Set tempo in Fix the beat does), Esc or the cross leaves it.
+struct TempoPointBar: View {
+    @EnvironmentObject private var model: AppModel
+    let point: AppModel.TempoPoint
+    let window: TimeWindow
+    @State private var size = CGSize(width: 320, height: 0)
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: controlWidth)
+            GeometryReader { box in
+                let width = Double(box.size.width)
+                let left = min(max(0, window.x(point.t, width)), max(0, width - Double(size.width)))
+                bar
+                    .fixedSize()
+                    .background(GeometryReader { me in Color.clear.onAppear { size = me.size } })
+                    .offset(x: left, y: 3)
+            }
+        }
+        .frame(height: 30)
+    }
+
+    private var bar: some View {
+        HStack(spacing: 6) {
+            Text(model.t("Dari bar \(point.bar)", "From bar \(point.bar)")).foregroundStyle(.secondary)
+            Text("♩").foregroundStyle(.secondary)
+            number(\.bpm, width: 46)
+            Text(model.t("sampai bar", "to bar")).foregroundStyle(.secondary)
+            number(\.until, width: 46)
+            Button { model.applyTempoPoint() } label: { Image(systemName: "checkmark") }
+                .help(model.t("Atur tempo bar-bar ini (Return)", "Set the tempo of these bars (Return)"))
+            Button { model.removeTempoPoint() } label: { Image(systemName: "xmark") }
+                .help(model.t("Batal (Esc)", "Cancel (Esc)"))
+        }
+        .controlSize(.small)
+    }
+
+    private func number(_ field: WritableKeyPath<AppModel.TempoPoint, Int>, width: CGFloat) -> some View {
+        TextField("", value: Binding(get: { model.tempoPoint?[keyPath: field] ?? 0 },
+                                     set: { model.tempoPoint?[keyPath: field] = $0 }),
+                  format: .number.grouping(.never))
+            .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: width)
+            .onSubmit { model.applyTempoPoint() }
+            .onExitCommand { model.removeTempoPoint() }
     }
 }
 
