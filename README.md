@@ -1,6 +1,23 @@
 # StemSplitterZ
 
+https://github.com/user-attachments/assets/5a163815-b0c2-4ce5-99d8-22f34621c1d8
+
+*Sweet Child O' Mine, from a URL to the tab, with the slow parts sped up.*
+
 A native Mac app that splits a song into stems (drums, bass, vocals, guitar, piano, other, and optionally the kick and the lead guitar on their own), with a mixer, metronome, cues in a recorded or spoken voice, chord chart, editable guitar and bass tab, speed and key change, and separate audio outputs for the stage. Songs are never uploaded: splitting runs on your Mac.
+
+## Features
+
+- **Stems**: drums, bass, vocals, guitar, piano and other; optionally the kick and the lead guitar on their own. Two models: standard (fast) and high quality.
+- **From a file or a URL**, with the mixer open after the first 10 seconds while the rest splits.
+- **Mixer**: volume, mute and solo per stem, zoom, a beat grid, and a pinch or swipe to move along.
+- **Metronome** that follows the band, with a count-in and tempo marks where the tempo changes (♩ 126), including big changes between sections and double-time parts.
+- **Fix the beat**: half or double the tempo (the whole song or one section), set beat 1, the meter or a tapped tempo, and set the tempo of some bars by hand, from the sidebar or by Option-clicking the metronome track, with a preview and undo.
+- **Chords** as a chart with guitar shapes, and **key and scale**: the pentatonic, the relative key and where the root is on the neck.
+- **Tab** for guitar and bass, transcribed from the stem and editable, or found online.
+- **Practice**: speed from 50 to 125% and key ±6 semitones, loops, and cues in a recorded or spoken voice.
+- **Tone clips** of a stem, saved as WAV, for finding a matching amp capture.
+- **On stage**: an output per stem, the click and cues to their own outputs, and a mix saved with a channel per output.
 
 ## Install
 
@@ -149,9 +166,7 @@ cd helper && "$PY" -m stemsplitterz selftest          # the real model on a synt
 
 ## Roadmap
 
-Agreed: MIDI export; count-in in saved mixes; splitting from an audio stream (live input, or a stream you are allowed to record).
-
-Ideas: a Windows version (the helper is mostly portable; the models need PyTorch or ONNX versions instead of MLX, the playback engine a Windows audio layer, and the windows a new interface); chords in a rhythm guitar tab; a vocal melody sheet; chords and bends in tabs, and tab export (Guitar Pro, MusicXML); finding the closest amp captures for a tone clip, and playing along through one; video file import; slash, sus2 and add9 chords; watch folder; replacing the Python helper with Swift.
+A Windows version: the helper is mostly portable; the models need PyTorch or ONNX versions instead of MLX, the playback engine a Windows audio layer, and the windows a new interface.
 
 ## Third-party components
 
@@ -164,7 +179,7 @@ Ideas: a Windows version (the helper is mostly portable; the models need PyTorch
 | PyTorch (Intel only) | BSD-style |
 | libsndfile, soxr | LGPL 2.1 |
 | ffmpeg (installed separately, for URL downloads) | LGPL or GPL, depending on the build |
-| `htdemucs_6s` weights | The IQALA author notes their licence is unconfirmed. Check it before commercial use. |
+| `htdemucs_6s` weights | Their licence is unconfirmed. Check it before commercial use. |
 | BS-RoFormer SW weights (optional) | Unknown: no licence has been granted; the source model card says so. Personal use only. |
 | DrumSep 5-stem weights by jarredou (optional) | None published; the author's upload is gone, and the copy used matches on two mirrors. Personal use only. |
 | Lead/rhythm guitar weights (Mel-Band RoFormer, optional) | Unverified: tagged openrail++ with no text, in a repository that gathers others' models. Personal use only. |
