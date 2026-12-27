@@ -1336,6 +1336,18 @@ final class AppModel: ObservableObject {
         return shown
     }
 
+    /// The tempo Set tempo will give bars `from` to `to` when asked for `bpm`: the whole bars nearest it fill the
+    /// time the band takes over them (timeline.set_tempo), so it is `bpm` only if `bpm` fits the music there.
+    /// Nil to the end of the song (exactly `bpm` there) or for bars the song has not got.
+    func fittedTempo(from: Int, to: Int, bpm: Int) -> Double? {
+        let beats = line.beats, perBar = max(1, line.perBar)
+        let a = line.downbeat + (min(from, to) - 1) * perBar, b = line.downbeat + max(from, to) * perBar
+        guard (20...400).contains(bpm), a >= 0, a < beats.count - 1, b < beats.count else { return nil }
+        let span = beats[b] - beats[a]
+        let bars = max(1, Int((span * Double(bpm) / 60 / Double(perBar)).rounded()))
+        return 60 * Double(bars * perBar) / span
+    }
+
     func applyTempoPoint() {
         guard let point = tempoPoint else { return }
         edit("set_tempo", ["from_bar": point.bar, "to_bar": max(point.bar, point.until), "bpm": point.bpm])

@@ -323,6 +323,7 @@ struct TempoPointBar: View {
             number(\.bpm, width: 46)
             Text(model.t("sampai bar", "to bar")).foregroundStyle(.secondary)
             number(\.until, width: 46)
+            FitNote(from: point.bar, to: point.until, bpm: point.bpm)
             Button { model.applyTempoPoint() } label: { Image(systemName: "checkmark") }
                 .help(model.t("Atur tempo bar-bar ini (Return)", "Set the tempo of these bars (Return)"))
             Button { model.removeTempoPoint() } label: { Image(systemName: "xmark") }
@@ -340,6 +341,24 @@ struct TempoPointBar: View {
             .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: width)
             .onSubmit { model.applyTempoPoint() }
             .onExitCommand { model.removeTempoPoint() }
+    }
+}
+
+/// When the tempo asked for does not fit the bars (the band takes a set time over them, and Set tempo keeps
+/// the grid on the music), the tempo they will get instead.
+struct FitNote: View {
+    @EnvironmentObject private var model: AppModel
+    let from: Int
+    let to: Int
+    let bpm: Int
+
+    var body: some View {
+        if let fitted = model.fittedTempo(from: from, to: to, bpm: bpm), Int(fitted.rounded()) != bpm {
+            Text(model.t("→ jadi ♩\(Int(fitted.rounded()))", "→ fits as ♩\(Int(fitted.rounded()))"))
+                .foregroundStyle(.orange)
+                .help(model.t("Band memainkan bar-bar ini pada ♩\(String(format: "%.1f", fitted)); grid tetap mengikuti musik.",
+                              "The band plays these bars at ♩\(String(format: "%.1f", fitted)); the grid stays on the music."))
+        }
     }
 }
 

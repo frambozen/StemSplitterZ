@@ -211,6 +211,7 @@ struct TempoByHand: View {
                 Text("♩")
                 number($bpm, width: 44)
             }
+            FitNote(from: from, to: to, bpm: bpm).font(.callout)
             HStack(spacing: 8) {
                 SideButton(model.t("Atur tempo", "Set tempo")) {
                     model.edit("set_tempo", ["from_bar": from, "to_bar": to, "bpm": bpm])
@@ -239,9 +240,13 @@ struct TempoByHand: View {
         (from, to, bpm) = stretch
     }
 
+    /// A number taken at each keystroke: a field's value otherwise waits for Return or for another field,
+    /// and clicking Set tempo straight after typing would use the number from before. Return sets the tempo.
     private func number(_ value: Binding<Int>, width: CGFloat) -> some View {
-        TextField("", value: value, format: .number.grouping(.never))
+        TextField("", text: Binding(get: { String(value.wrappedValue) },
+                                    set: { text in if let number = Int(text.filter(\.isNumber)) { value.wrappedValue = number } }))
             .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: width)
+            .onSubmit { model.edit("set_tempo", ["from_bar": from, "to_bar": to, "bpm": bpm]) }
     }
 }
 
