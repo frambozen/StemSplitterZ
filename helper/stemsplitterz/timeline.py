@@ -88,6 +88,30 @@ def section(line, at):
     return a, b
 
 
+def set_tempo(line, from_bar, to_bar, bpm=None):
+    """Bars from_bar to to_bar (as the ruler numbers them) at one even tempo, by hand. Where that stretch
+    starts stays where it is, and so does where the next bar starts: the bars after it keep their place on
+    the music and their numbers. So the stretch holds a whole number of bars, as many as come nearest `bpm`
+    (exactly `bpm` if it is right for the music); without `bpm`, as many as it has, evened out. Running to
+    the end of the song, nothing after it holds it back: exactly `bpm` from its start."""
+    beats, first, per_bar = line["beats"], line["downbeat"], line["per_bar"]
+    if bpm is not None and not 20 <= float(bpm) <= 400:
+        raise ValueError("tempo out of range")
+    a = first + (min(from_bar, to_bar) - 1) * per_bar
+    b = first + max(from_bar, to_bar) * per_bar
+    if a < 0 or a >= len(beats) - 1:
+        raise ValueError("no such bar")
+    start = beats[a]
+    if b < len(beats):
+        span = beats[b] - start
+        bars = (b - a) // per_bar if bpm is None else max(1, round(span * float(bpm) / 60 / per_bar))
+        new = [round(start + span * k / (bars * per_bar), 4) for k in range(bars * per_bar)]
+        return {**line, "beats": beats[:a] + new + beats[b:]}
+    pace = 60 / float(bpm) if bpm is not None else (beats[-1] - start) / (len(beats) - 1 - a)
+    count = int((beats[-1] - start) / pace + 0.5)
+    return {**line, "beats": beats[:a] + [round(start + pace * k, 4) for k in range(count + 1)]}
+
+
 def edit(line, action, at=0.0, **given):
     beats, chords, cues = line["beats"], line["chords"], line["cues"]
     if action in ("half_here", "double_here") and len(beats) > 8:
@@ -103,6 +127,8 @@ def edit(line, action, at=0.0, **given):
                 b += per_bar
             new = beats[a:b:2]
         return {**line, "beats": beats[:a] + new + beats[b:]}
+    if action == "set_tempo" and len(beats) > 2:
+        return set_tempo(line, int(given["from_bar"]), int(given["to_bar"]), given.get("bpm"))
     if action == "half" and len(beats) > 8:
         odd = line["downbeat"] % 2
         return {**line, "beats": beats[odd::2], "downbeat": line["downbeat"] // 2}

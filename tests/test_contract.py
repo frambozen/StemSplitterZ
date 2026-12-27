@@ -38,7 +38,7 @@ def test_every_edit_is_known():
     from stemsplitterz import timeline
     sent = set(re.findall(r'edit\("(\w+)"', "".join(SWIFT.values())))
     known = set(re.findall(r'"(\w+)"', "".join(re.findall(r"if action (?:==|in) .*", inspect.getsource(timeline.edit)))))
-    assert sent - {"detect_beats", "detect_chords"} <= known and len(sent) >= 10
+    assert sent - {"detect_beats", "detect_chords", "undo_beats"} <= known and len(sent) >= 10
 
 
 def test_replies_have_every_field(app, tmp_path):  # noqa: F811

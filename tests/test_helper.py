@@ -1068,3 +1068,36 @@ def test_a_long_gap_takes_the_tempo_of_what_is_played_in_it():
     assert fitted == 58
     # Nothing in the gap: as many beats as the tempo either side gives.
     assert B._fit_gap(10.0, 30.0, 63, np.zeros(int(40 * B.FPS))) == 63
+
+
+def test_set_the_tempo_of_some_bars_by_hand():
+    # 8 bars at 120, 8 bars wobbling around 176, 8 bars at 120 again.
+    beats, t = [], 0.5
+    for bar in range(24):
+        for k in range(4):
+            beats.append(round(t, 4))
+            t += 60 / (176 + (6 if (bar + k) % 3 == 0 else -3) if 8 <= bar < 16 else 120)
+    line = {"beats": beats, "downbeat": 0, "per_bar": 4, "sure": True, "chords": [], "cues": [], "key": None}
+    # Evened out: the bars around stay where they are.
+    even = timeline.edit(line, "set_tempo", from_bar=9, to_bar=16)
+    assert even["beats"][:32] == beats[:32] and even["beats"][64:] == beats[64:]
+    assert [m["bpm"] for m in timeline.tempo_marks(even["beats"], 0, 4)] == [120, round(60 * 32 / (beats[64] - beats[32])), 120]
+    # At a tempo: the whole bars nearest it (7, of 8), so bar 17 still starts where it did.
+    fast = timeline.edit(line, "set_tempo", from_bar=9, to_bar=16, bpm=150)
+    assert len(fast["beats"]) == len(beats) - 4 and fast["beats"][-32:] == beats[-32:]
+    # To the end of the song: exactly that tempo, from where bar 17 starts.
+    end = timeline.edit(line, "set_tempo", from_bar=17, to_bar=24, bpm=100)
+    assert end["beats"][:64] == beats[:64] and abs(60 / (end["beats"][65] - end["beats"][64]) - 100) < 0.1
+    with pytest.raises(ValueError):
+        timeline.edit(line, "set_tempo", from_bar=9, to_bar=16, bpm=5)
+
+
+def test_changes_to_the_beats_can_be_undone(app, tmp_path):
+    drum_loop(tmp_path / "Undo.wav", seconds=12)
+    assert app.split(tmp_path / "Undo.wav")["state"] == "done"
+    first = app.ask("view", song="Undo")
+    halved = app.ask("edit", song="Undo", action="half")
+    assert halved["undo"] == first["undo"] + 1 and len(halved["beats"]) < len(first["beats"])
+    assert app.ask("edit", song="Undo", action="set_tempo", from_bar=9, to_bar=2, bpm=5) == {"error": "bad_request"}
+    back = app.ask("edit", song="Undo", action="undo_beats")
+    assert back["beats"] == first["beats"] and back["undo"] == first["undo"]

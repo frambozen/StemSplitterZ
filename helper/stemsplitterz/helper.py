@@ -16,10 +16,15 @@ from .practice import Practice
 log = logging.getLogger("stemsplitterz")
 
 
+BEAT_EDITS = ("set_tempo", "half_here", "double_here", "half", "double", "beat_one", "meter", "detect_beats")
+UNDOS = 20  # changes to a song's beats that can be undone, while the helper runs
+
+
 class Helper:
     def __init__(self):
         self.studio = Studio()
         self.editing = threading.Lock()
+        self.earlier = {}  # song: the beats before each of the last few changes to them, for undo_beats
 
     def hello(self):
         return {"version": __version__, "output": str(paths.OUTPUT), "max_minutes": audio.MAX_SECONDS // 60,
@@ -104,25 +109,43 @@ class Helper:
 
     def cue_voice(self, song, index, path, key=0):
         with self.editing:
-            return timeline.view(self.studio.cue_voice(song, index, path), key)
+            return self._view(song, self.studio.cue_voice(song, index, path), key)
 
     def wave(self, song):
         return self.studio.wave(song)
 
+    def _view(self, song, line, key):
+        """What the window draws, and how many changes to the beats can be undone."""
+        return {**timeline.view(line, key), "undo": len(self.earlier.get(song, []))}
+
     def view(self, song, key=0):
-        return timeline.view(self.studio.timeline(song), key)
+        return self._view(song, self.studio.timeline(song), key)
 
     def edit(self, song, action, key=0, at=0.0, **given):
         with self.editing:  # quick clicks arrive on separate threads
-            if action == "detect_beats":
+            if action in BEAT_EDITS:
+                before = self.studio.timeline(song)
+                stack = self.earlier.setdefault(song, [])
+                stack.append({k: before[k] for k in ("beats", "downbeat", "per_bar", "sure")})
+                del stack[:-UNDOS]
+            if action == "undo_beats":
+                line = self.studio.timeline(song)
+                if self.earlier.get(song):
+                    line = self.studio.save_timeline(song, {**line, **self.earlier[song].pop()})
+            elif action == "detect_beats":
                 line = self.studio.timeline(song)
                 line = self.studio.redetect(song, given.get("bpm"), line["per_bar"])
             elif action == "detect_chords":
                 line = self.studio.redetect_chords(song)
             else:
                 given = {**given, "key": key} if action == "set_chord" else given
-                line = self.studio.save_timeline(song, timeline.edit(self.studio.timeline(song), action, at, **given))
-            return timeline.view(line, key)
+                try:
+                    line = self.studio.save_timeline(song, timeline.edit(self.studio.timeline(song), action, at, **given))
+                except Exception:
+                    if action in BEAT_EDITS:
+                        self.earlier[song].pop()  # nothing changed
+                    raise
+            return self._view(song, line, key)
 
     def practice(self, song, speed, key):
         """Files for this speed and key, rendering them first if needed."""

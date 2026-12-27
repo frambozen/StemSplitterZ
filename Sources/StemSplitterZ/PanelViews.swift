@@ -170,6 +170,7 @@ struct FixBeatView: View {
                     .help(model.t("Gandakan tempo bagian ini saja", "Double the tempo of this section only"))
             }
             .disabled(model.line.beats.isEmpty)
+            TempoByHand()
             HStack(spacing: 8) {
                 SideButton(model.t("Ini ketukan 1", "This is beat 1")) { model.edit("beat_one") }.disabled(model.line.beats.isEmpty)
                 SideButton(model.t("Ketuk tempo", "Tap tempo")) { model.tapTempo() }
@@ -188,6 +189,59 @@ struct FixBeatView: View {
         let speed = model.practice.speed
         if speed == 100 { return "\(own) BPM" }
         return "\(Int((model.line.bpm * Double(speed) / 100).rounded())) BPM (\(own) × \(speed)%)"
+    }
+}
+
+/// Some bars at one tempo, by hand: where the ruler's tempo marks are wrong, a section's tempo is set, a
+/// change is added (a stretch inside a section) or taken away (two sections at one tempo), or a wobble
+/// is evened out. The bars before and after stay where they are on the music.
+struct TempoByHand: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var from = 1
+    @State private var to = 1
+    @State private var bpm = 120
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                Text(model.t("Bar", "Bars"))
+                number($from, width: 40)
+                Text("–")
+                number($to, width: 40)
+                Text("♩")
+                number($bpm, width: 44)
+            }
+            HStack(spacing: 8) {
+                SideButton(model.t("Atur tempo", "Set tempo")) {
+                    model.edit("set_tempo", ["from_bar": from, "to_bar": to, "bpm": bpm])
+                }
+                .help(model.t("Bar-bar ini pada tempo ini; bar sesudahnya tetap di tempatnya",
+                              "These bars at this tempo; the bars after them stay where they are"))
+                SideButton(model.t("Ratakan", "Even out")) {
+                    model.edit("set_tempo", ["from_bar": from, "to_bar": to])
+                }
+                .help(model.t("Bar-bar ini pada satu tempo yang rata, sesuai musiknya",
+                              "These bars at one even tempo, as the music has it"))
+            }
+            HStack(spacing: 8) {
+                SideButton(model.t("Bagian di playhead", "Section at playhead")) { fill() }
+                SideButton(model.t("Urungkan", "Undo")) { model.edit("undo_beats") }.disabled(model.line.undo == 0)
+            }
+        }
+        .disabled(model.line.beats.isEmpty)
+        .onAppear { fill() }
+        .onChange(of: model.song?.song) { fill() }
+    }
+
+    /// The stretch of steady tempo at the playhead, as the ruler marks it.
+    private func fill() {
+        guard let stretch = tempoStretch(at: model.playhead.time + AppModel.edge, model.line) else { return }
+        (from, to, bpm) = stretch
+    }
+
+    private func number(_ value: Binding<Int>, width: CGFloat) -> some View {
+        TextField("", value: value, format: .number.grouping(.never))
+            .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: width)
     }
 }
 

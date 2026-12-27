@@ -132,6 +132,16 @@ func tempo(at time: Double, _ line: Line) -> Double? {
     line.tempos.last { $0.t <= time + 0.05 }?.bpm ?? line.tempos.first?.bpm
 }
 
+/// The stretch of steady tempo around `time`, as the ruler marks it: its first and last bar, and its tempo.
+func tempoStretch(at time: Double, _ line: Line) -> (from: Int, to: Int, bpm: Int)? {
+    guard !line.beats.isEmpty, !line.tempos.isEmpty else { return nil }
+    let index = line.tempos.lastIndex { $0.t <= time + 0.05 } ?? 0
+    let lastBar = (line.beats.count - 1 - line.downbeat) / max(1, line.perBar) + 1
+    let mark = line.tempos[index]
+    let to = index + 1 < line.tempos.count ? line.tempos[index + 1].bar - 1 : lastBar
+    return (mark.bar, max(mark.bar, to), Int(mark.bpm.rounded()))
+}
+
 func gridMarks(_ line: Line, _ window: TimeWindow, width: Double, spacing: Double) -> [GridMark] {
     let beats = line.beats
     guard beats.count > 1, width > 0 else { return [] }
@@ -195,6 +205,7 @@ struct Line: Decodable {
     var letters: [String] = []
     var keyLetter = ""
     var keyMode = ""
+    var undo = 0 // changes to the beats that can be undone
 }
 
 /// One note of a tab: when it starts (the time of the 16th it sits on), and where on the neck.
