@@ -119,7 +119,7 @@ struct BoardView: View {
             track(height: 64) { CueControls() } content: { CueRail(pulse: pulse, window: window) }
             Divider()
             track(height: 64, tempo: true) { ClickControls() } content: {
-                BeatRuler(line: model.line, window: window)
+                BeatRuler(line: model.shownLine, window: window)
                     .overlay { if let point = model.tempoPoint { TempoPointMarker(point: point, window: window) } }
             }
             if let point = model.tempoPoint {
@@ -149,7 +149,7 @@ struct BoardView: View {
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(alignment: .leading) {
             if model.gridOn {
-                BeatGrid(line: model.line, window: window).padding(.leading, controlWidth)
+                BeatGrid(line: model.shownLine, window: window).padding(.leading, controlWidth)
             }
         }
         .overlay(alignment: .leading) {
@@ -239,20 +239,57 @@ private struct SeekByClick: ViewModifier {
     }
 }
 
-/// Where a new tempo is to start, on the metronome track.
+/// The bars the new tempo is for, on the metronome track, as a tone clip is shown on its track: drag an edge
+/// to move its first or last bar, or the middle to move it all; each lands on a bar line.
 struct TempoPointMarker: View {
+    @EnvironmentObject private var model: AppModel
     let point: AppModel.TempoPoint
     let window: TimeWindow
+    @State private var before: AppModel.TempoPoint?
 
     var body: some View {
         GeometryReader { box in
-            let x = window.x(point.t, Double(box.size.width))
-            if x >= -2 && x <= Double(box.size.width) + 2 {
-                Rectangle().fill(Color.accentColor).frame(width: 2, height: box.size.height).offset(x: x - 1)
+            let width = Double(box.size.width)
+            let left = window.x(point.t, width), right = window.x(model.barTime(point.until + 1), width)
+            let perPoint = window.span / max(width, 1)
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.accentColor.opacity(0.18))
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 1.5))
+                    .contentShape(Rectangle())
+                    .gesture(drag { start, moved in model.moveTempoPoint(to: start.t + moved * perPoint, from: start) })
+                HStack(spacing: 0) {
+                    edge.gesture(drag { start, moved in model.moveTempoPoint(start: start.t + moved * perPoint) })
+                    Spacer(minLength: 0)
+                    edge.gesture(drag { start, moved in
+                        model.moveTempoPoint(end: model.barTime(start.until + 1) + moved * perPoint)
+                    })
+                }
             }
+            .frame(width: max(12, right - left), height: box.size.height)
+            .offset(x: left)
         }
-        .allowsHitTesting(false)
         .clipped()
+    }
+
+    /// A handle at one end of the stretch.
+    private var edge: some View {
+        Rectangle()
+            .fill(Color.accentColor.opacity(0.001))
+            .frame(width: 8)
+            .contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+    }
+
+    /// A drag that reports the stretch as it was when the drag began, and how far it has gone, in points.
+    private func drag(_ change: @escaping (AppModel.TempoPoint, Double) -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { motion in
+                let start = before ?? point
+                before = start
+                change(start, Double(motion.translation.width))
+            }
+            .onEnded { _ in before = nil }
     }
 }
 
@@ -294,10 +331,12 @@ struct TempoPointBar: View {
         .controlSize(.small)
     }
 
+    /// A number taken at each keystroke, not only at Return, so the grid follows the typing.
     private func number(_ field: WritableKeyPath<AppModel.TempoPoint, Int>, width: CGFloat) -> some View {
-        TextField("", value: Binding(get: { model.tempoPoint?[keyPath: field] ?? 0 },
-                                     set: { model.tempoPoint?[keyPath: field] = $0 }),
-                  format: .number.grouping(.never))
+        TextField("", text: Binding(get: { model.tempoPoint.map { String($0[keyPath: field]) } ?? "" },
+                                    set: { text in
+                                        if let value = Int(text.filter(\.isNumber)) { model.tempoPoint?[keyPath: field] = value }
+                                    }))
             .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: width)
             .onSubmit { model.applyTempoPoint() }
             .onExitCommand { model.removeTempoPoint() }

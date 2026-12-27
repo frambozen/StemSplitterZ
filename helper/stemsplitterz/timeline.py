@@ -108,7 +108,8 @@ def section(line, at):
 def set_tempo(line, from_bar, to_bar, bpm=None):
     """Bars from_bar to to_bar (as the ruler numbers them) at one even tempo, by hand. Where that stretch
     starts stays where it is, and so does where the next bar starts: the bars after it keep their place on
-    the music and their numbers. So the stretch holds a whole number of bars, as many as come nearest `bpm`
+    the music (their numbers move by as many bars as the stretch gains or loses). So the stretch holds a
+    whole number of bars, as many as come nearest `bpm`
     (exactly `bpm` if it is right for the music); without `bpm`, as many as it has, evened out. Running to
     the end of the song, nothing after it holds it back: exactly `bpm` from its start."""
     beats, first, per_bar = line["beats"], line["downbeat"], line["per_bar"]

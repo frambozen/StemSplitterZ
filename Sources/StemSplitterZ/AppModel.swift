@@ -1260,15 +1260,80 @@ final class AppModel: ObservableObject {
 
     /// A new tempo from the bar line nearest `time`: at first the tempo there, up to the next tempo mark.
     func makeTempoPoint(at time: Double) {
-        let beats = line.beats, perBar = max(1, line.perBar)
-        guard !preview, beats.count > perBar else { return }
-        let lines = Array(stride(from: line.downbeat, to: beats.count - 1, by: perBar))
-        guard let index = lines.min(by: { abs(beats[$0] - time) < abs(beats[$1] - time) }) else { return }
-        let bar = (index - line.downbeat) / perBar + 1
-        let lastBar = (beats.count - 1 - line.downbeat) / perBar + 1
+        guard !preview, let bar = bar(near: time) else { return }
         let next = line.tempos.first { $0.bar > bar }?.bar ?? lastBar + 1
-        let bpm = tempo(at: beats[index] + AppModel.edge, line) ?? line.bpm
-        tempoPoint = TempoPoint(bar: bar, t: beats[index], bpm: Int(bpm.rounded()), until: max(bar, next - 1))
+        let start = barTime(bar)
+        let bpm = tempo(at: start + AppModel.edge, line) ?? line.bpm
+        tempoPoint = TempoPoint(bar: bar, t: start, bpm: Int(bpm.rounded()), until: max(bar, next - 1))
+    }
+
+    /// Moves where the new tempo starts to the bar line nearest `time`; the bar it runs to stays.
+    func moveTempoPoint(start time: Double) {
+        guard var point = tempoPoint, let bar = bar(near: time) else { return }
+        point.bar = min(bar, point.until)
+        point.t = barTime(point.bar)
+        tempoPoint = point
+    }
+
+    /// Moves where the new tempo ends to the bar line nearest `time`.
+    func moveTempoPoint(end time: Double) {
+        guard var point = tempoPoint, let bar = bar(near: time, last: lastBar + 1) else { return }
+        point.until = max(point.bar, bar - 1)
+        tempoPoint = point
+    }
+
+    /// Moves the whole stretch, as many bars long as it is, so it starts at the bar line nearest `time`.
+    func moveTempoPoint(to time: Double, from point: TempoPoint) {
+        guard var moved = tempoPoint, let bar = bar(near: time) else { return }
+        let length = point.until - point.bar
+        moved.bar = min(bar, max(1, lastBar - length))
+        moved.until = moved.bar + length
+        moved.t = barTime(moved.bar)
+        tempoPoint = moved
+    }
+
+    /// The last bar of the song, numbered as the ruler numbers them.
+    var lastBar: Int { max(1, (line.beats.count - 1 - line.downbeat) / max(1, line.perBar) + 1) }
+
+    /// When a bar starts; past the last one, the song's last beat.
+    func barTime(_ bar: Int) -> Double {
+        let index = line.downbeat + (bar - 1) * max(1, line.perBar)
+        return line.beats.isEmpty ? 0 : line.beats[min(max(0, index), line.beats.count - 1)]
+    }
+
+    /// The bar whose start is nearest `time`, from bar 1 to `last` (the last bar unless given).
+    func bar(near time: Double, last: Int? = nil) -> Int? {
+        guard line.beats.count > line.perBar else { return nil }
+        let bars = 1...(last ?? lastBar)
+        return bars.min { abs(barTime($0) - time) < abs(barTime($1) - time) }
+    }
+
+    /// The beats and tempo marks to draw: while a new tempo is being set, the bars it is for at that tempo,
+    /// spaced as Set tempo (timeline.set_tempo) spaces them, so the grid shows what ✓ will do.
+    var shownLine: Line {
+        guard let point = tempoPoint, (20...400).contains(point.bpm) else { return line }
+        let beats = line.beats, perBar = max(1, line.perBar)
+        let a = line.downbeat + (point.bar - 1) * perBar, b = line.downbeat + max(point.bar, point.until) * perBar
+        guard a >= 0, a < beats.count - 1 else { return line }
+        let start = beats[a]
+        var new: [Double], gained = 0, bpm = Double(point.bpm)
+        if b < beats.count {
+            let span = beats[b] - start
+            let bars = max(1, Int((span * bpm / 60 / Double(perBar)).rounded()))
+            new = (0..<bars * perBar).map { start + span * Double($0) / Double(bars * perBar) }
+            gained = bars - (b - a) / perBar
+            bpm = 60 * Double(bars * perBar) / span
+            new += beats[b...]
+        } else {
+            let pace = 60 / bpm
+            new = (0...Int((beats[beats.count - 1] - start) / pace + 0.5)).map { start + pace * Double($0) }
+        }
+        var shown = line
+        shown.beats = Array(beats[..<a]) + new
+        shown.tempos = line.tempos.filter { $0.bar < point.bar } + [TempoMark(bar: point.bar, t: start, bpm: bpm.rounded())]
+            + (b < beats.count ? line.tempos.filter { $0.bar > point.until }.map {
+                TempoMark(bar: $0.bar + gained, t: $0.t, bpm: $0.bpm) } : [])
+        return shown
     }
 
     func applyTempoPoint() {
