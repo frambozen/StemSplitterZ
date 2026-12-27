@@ -468,6 +468,15 @@ struct BeatRuler: View {
             }
             context.fill(bars, with: .color(.primary))
             context.fill(ticks, with: .color(.secondary))
+            // Tempo marks where the tempo changes, as in a score, once there is room for them.
+            var lastTempo = -Double.infinity
+            for mark in line.tempos {
+                let x = window.x(mark.t, width)
+                guard x >= -40, x < width, x - lastTempo >= 44 else { continue }
+                context.draw(Text("♩\(Int(mark.bpm.rounded()))").font(.caption2).foregroundColor(.secondary),
+                             at: CGPoint(x: max(0, x) + 3, y: height - 2), anchor: .bottomLeading)
+                lastTempo = x
+            }
         }
         .accessibilityHidden(true)
     }
@@ -680,7 +689,7 @@ struct PlaceView: View {
         HStack(spacing: 12) {
             Text("\(clockText(playhead.time)) / \(clockText(model.song?.seconds ?? 0))").monospacedDigit()
             lights
-            Text(place).foregroundStyle(.secondary).monospacedDigit().frame(minWidth: 56, alignment: .leading)
+            Text(place).foregroundStyle(.secondary).monospacedDigit().frame(minWidth: 118, alignment: .leading)
             if pulse.waiting && pulse.playing {
                 Image(systemName: "hourglass").foregroundStyle(.secondary)
                     .help(model.t("Menunggu bagian ini diStemSplitterZ", "Waiting for this part to be split"))
@@ -707,7 +716,9 @@ struct PlaceView: View {
     private var place: String {
         if pulse.count > 0 { return model.t("Hitungan", "Count") + " \(pulse.count)" }
         guard !model.line.beats.isEmpty, step >= 0 else { return "" }
-        return "Bar \(step / max(1, model.line.perBar) + 1)"
+        let bar = "Bar \(step / max(1, model.line.perBar) + 1)"
+        guard let bpm = tempo(at: playhead.time + AppModel.edge, model.line) else { return bar }
+        return bar + " · ♩ \(Int(bpm.rounded()))"
     }
 }
 

@@ -151,7 +151,7 @@ def uses_flats(key) -> bool:
 
 def detect(stems, beats, downbeat=0, per_bar=4):
     """Return {"chords": [{"t", "root", "kind"}], "key"}; root None = no chord."""
-    mono = {k: v.mean(0) if v.ndim == 2 else v for k, v in stems.items() if k != "drums"}
+    mono = {k: v.mean(0) if v.ndim == 2 else v for k, v in stems.items() if k not in ("drums", "kick")}
     bass = mono.pop("bass")
     voice = mono.pop("vocals", 0)
     upper = sum(mono.values()) + 0.25 * voice

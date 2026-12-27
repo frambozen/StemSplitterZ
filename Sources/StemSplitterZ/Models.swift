@@ -127,6 +127,11 @@ struct GridMark {
 }
 
 /// The beats inside `window`, thinned out so lines stay at least `spacing` points apart.
+/// The tempo in force at `time`: the last tempo mark at or before it.
+func tempo(at time: Double, _ line: Line) -> Double? {
+    line.tempos.last { $0.t <= time + 0.05 }?.bpm ?? line.tempos.first?.bpm
+}
+
 func gridMarks(_ line: Line, _ window: TimeWindow, width: Double, spacing: Double) -> [GridMark] {
     let beats = line.beats
     guard beats.count > 1, width > 0 else { return [] }
@@ -169,6 +174,13 @@ struct Cell: Decodable {
     let fresh: Bool
 }
 
+/// Where the tempo changes, as a score marks it: from this bar (1 is the first), at time `t`.
+struct TempoMark: Decodable {
+    let bar: Int
+    let t: Double
+    let bpm: Double
+}
+
 /// Beats, chords and cues, as the helper prepared them for display.
 struct Line: Decodable {
     var beats: [Double] = []
@@ -176,6 +188,7 @@ struct Line: Decodable {
     var perBar = 4
     var sure = true
     var bpm = 0.0
+    var tempos: [TempoMark] = []
     var cues: [Cue] = []
     var chords: [Chord] = []
     var cells: [Cell] = []

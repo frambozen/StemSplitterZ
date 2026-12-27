@@ -161,6 +161,15 @@ struct FixBeatView: View {
                 SideButton(model.t("2× tempo", "Double tempo")) { model.edit("double") }
                     .disabled(model.line.bpm > 170 || model.line.beats.isEmpty)
             }
+            // Only the section at the playhead (its tempo marks within 15% of each other): a slow intro
+            // counted in eighths, or a fast part counted in half time.
+            HStack(spacing: 8) {
+                SideButton(model.t("½ di bagian ini", "½ here")) { model.edit("half_here") }
+                    .help(model.t("Setengahkan tempo bagian ini saja", "Halve the tempo of this section only"))
+                SideButton(model.t("2× di bagian ini", "2× here")) { model.edit("double_here") }
+                    .help(model.t("Gandakan tempo bagian ini saja", "Double the tempo of this section only"))
+            }
+            .disabled(model.line.beats.isEmpty)
             HStack(spacing: 8) {
                 SideButton(model.t("Ini ketukan 1", "This is beat 1")) { model.edit("beat_one") }.disabled(model.line.beats.isEmpty)
                 SideButton(model.t("Ketuk tempo", "Tap tempo")) { model.tapTempo() }

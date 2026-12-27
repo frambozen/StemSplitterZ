@@ -971,3 +971,100 @@ def test_finding_the_beats_again_keeps_beat_one(app, tmp_path):
     again = app.ask("edit", song="Bar", action="detect_beats")
     one = again["beats"][again["downbeat"]::again["per_bar"]]
     assert min(abs(b - moved["beats"][moved["downbeat"]]) for b in one) < 0.05
+
+
+def test_tempo_marks_where_the_tempo_changes():
+    # 24 bars at 124, 24 at 126 with the push and pull of a band, then a slowdown to about 100.
+    rng = np.random.default_rng(1)
+    beats, t = [], 0.5
+    for bar in range(51):
+        bpm = 124 if bar < 24 else 126 if bar < 48 else [118, 108, 100][bar - 48]
+        for _ in range(4):
+            beats.append(round(t, 4))
+            t += 60 / bpm + rng.normal(0, 0.004)
+    marks = timeline.tempo_marks(beats, 0, 4)
+    assert marks[0]["bar"] == 1 and abs(marks[0]["bpm"] - 124) <= 1
+    steady = [m for m in marks if m["bar"] < 47]
+    assert len(steady) == 2 and 22 <= steady[1]["bar"] <= 26 and abs(steady[1]["bpm"] - 126) <= 1  # wobble is not a change
+    assert marks[-1]["bar"] >= 49 and marks[-1]["bpm"] <= 110  # the slowdown, bar by bar
+    assert timeline.view({"beats": beats, "downbeat": 0, "per_bar": 4, "sure": True, "key": None,
+                          "cues": [], "chords": []})["tempos"] == marks
+
+
+def test_beats_follow_a_band_slowing_to_its_end():
+    from stemsplitterz import beats as B
+    pace = 60 / 126
+    # Sparse hits slowing down, two beats apart: 110, then 100 BPM.
+    hits = [10.0 + 4 * pace, 10.0 + 4 * pace + 2 * 60 / 110, 10.0 + 4 * pace + 2 * 60 / 110 + 2 * 60 / 100]
+    walked = B._walk(10.0, pace, np.array(hits), 20.0)
+    assert np.all(np.isclose(hits, walked[np.abs(walked[:, None] - np.array(hits)).argmin(0)], atol=1e-6))
+    assert abs(60 / np.median(np.diff(walked[-6:])) - 100) < 2  # on at the last tempo
+    # A band playing on with dense hits (on the beat and the "and", now and then a gap) keeps its tempo.
+    dense = np.array([10 + k * pace / 2 for k in range(1, 60) if k % 7 != 3])
+    kept = B._walk(10.0, pace, dense, 25.0)
+    assert abs(60 / np.median(np.diff(kept)) - 126) < 2
+
+
+def test_half_or_double_the_tempo_of_one_section():
+    # 16 bars of a march at 97, then 16 bars of a fast part found in half time (97 too, but a 15% jump away
+    # from a slow intro at 75 before them).
+    beats, t = [], 0.5
+    for bar in range(40):
+        bpm = 75 if bar < 8 else 97
+        for _ in range(4):
+            beats.append(round(t, 4))
+            t += 60 / bpm
+    line = {"beats": beats, "downbeat": 0, "per_bar": 4, "sure": True, "chords": [], "cues": [], "key": None}
+    fast = beats[8 * 4 + 10]  # a moment in the 97 part
+    doubled = timeline.edit(line, "double_here", at=fast)
+    assert len(doubled["beats"]) == len(beats) + 32 * 4 and doubled["beats"][:32] == beats[:32]  # the intro as it was
+    marks = timeline.tempo_marks(doubled["beats"], 0, 4)
+    assert [m["bpm"] for m in marks] == [75, 194]
+    back = timeline.edit(doubled, "half_here", at=fast)
+    assert back["beats"] == beats
+    assert timeline.edit(line, "half_here", at=1.0)["beats"][:16] == beats[:32:2]  # the intro alone
+    # Between cues: only the fast part, though it has the same tempo as the march before it.
+    cued = {**line, "cues": [{"t": beats[24 * 4], "name": "Fast", "voice": None}, {"t": beats[32 * 4], "name": "End", "voice": None}]}
+    fast_only = timeline.edit(cued, "double_here", at=beats[26 * 4])
+    assert fast_only["beats"][:24 * 4] == beats[:24 * 4] and len(fast_only["beats"]) == len(beats) + 8 * 4
+    assert [m["bpm"] for m in timeline.tempo_marks(fast_only["beats"], 0, 4)] == [75, 97, 194, 97]
+
+
+def test_double_time_where_kick_and_snare_take_turns():
+    from stemsplitterz import beats as B
+    # Beats found at 97: 16 bars of a march (kick and snare on the beats), then 16 bars of a punk part
+    # (kick on the beats, snare halfway between them: kick and snare take turns at 194).
+    pace = 60 / 97
+    beats = 0.5 + pace * np.arange(129)
+    seconds = beats[-1] + 1
+    kick, kit = np.zeros(int(seconds * B.RATE)), np.zeros(int(seconds * B.RATE))
+    rng = np.random.default_rng(2)
+    thump = np.sin(2 * np.pi * 60 * np.arange(2000) / B.RATE) * np.exp(-np.arange(2000) / 400)
+    crack = rng.normal(0, 0.5, 1500) * np.exp(-np.arange(1500) / 300)
+    for k, b in enumerate(beats[:-1]):
+        at = int(b * B.RATE)
+        kick[at:at + 2000] += thump
+        snare = b if k < 64 else b + pace / 2
+        if k < 64 and k % 2 == 0:
+            continue  # the march: snare on 2 and 4
+        at = int(snare * B.RATE)
+        kit[at:at + 1500] += crack
+    kit += kick
+    octave = B._double_time(beats, {"drums": kit}, kick)
+    assert octave is not None
+    assert np.all(octave[int(beats[70]):int(beats[120])] == 2) and np.all(octave[:int(beats[30])] == 1)
+    # All on the beats: no double time.
+    assert B._double_time(beats[:64], {"drums": kit[:int(beats[63] * B.RATE)]}, kick[:int(beats[63] * B.RATE)]) is None
+
+
+def test_a_long_gap_takes_the_tempo_of_what_is_played_in_it():
+    from stemsplitterz import beats as B
+    # A 20-second gap between two stretches at 190: sparse hits in it, on a grid at 176.
+    heard = np.zeros(int(40 * B.FPS))
+    for t in 10 + (60 / 176) * np.arange(0, 58, 3):
+        heard[int(round(t * B.FPS))] = 1.0
+    whole = round(10 / (60 / 190) * 2)  # 63 beats, at the tempo either side
+    fitted = B._fit_gap(10.0, 10 + 58 * 60 / 176, whole, heard)
+    assert fitted == 58
+    # Nothing in the gap: as many beats as the tempo either side gives.
+    assert B._fit_gap(10.0, 30.0, 63, np.zeros(int(40 * B.FPS))) == 63

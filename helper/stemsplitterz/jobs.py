@@ -736,8 +736,9 @@ class Studio:
                 parts[stem] = data
             else:
                 parts["rest"] = parts["rest"] + data if "rest" in parts else data
-        if (folder / "kick.wav").is_file():  # beats are found in the whole kit
-            parts["drums"] = parts["drums"] + sf.read(str(folder / "kick.wav"), dtype="float32", always_2d=True)[0].mean(1)
+        if (folder / "kick.wav").is_file():  # beats are found in the whole kit; the kick on its own tells double time
+            parts["kick"] = sf.read(str(folder / "kick.wav"), dtype="float32", always_2d=True)[0].mean(1)
+            parts["drums"] = parts["drums"] + parts["kick"]
         if (folder / "lead.wav").is_file():  # and chords in the whole guitar
             parts["rest"] = parts["rest"] + sf.read(str(folder / "lead.wav"), dtype="float32", always_2d=True)[0].mean(1)
         return parts

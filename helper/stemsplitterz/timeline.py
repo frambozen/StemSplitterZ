@@ -54,8 +54,55 @@ def _merged(chords, keep=None):
     return out
 
 
+SAME_SECTION = 0.15  # tempo marks this close to each other are one section, for ½ and 2× here
+
+
+def section(line, at):
+    """The beats (indices a to b - 1, whole bars) of the section around `at`. Between the cues around it,
+    when there are cues: a fast part found in half time has the same tempo as the march before it, and
+    only the cues tell them apart. Without cues, its tempo marks within 15% of each other."""
+    beats, first, per_bar = line["beats"], line["downbeat"], line["per_bar"]
+    cues = sorted(c["t"] for c in line.get("cues", []))
+    if cues and beats:
+        start = max([c for c in cues if c <= at + EDGE] or [0.0])
+        end = min([c for c in cues if c > at + EDGE] or [beats[-1] + 1])
+
+        def bar_at(t):  # the bar line nearest a time
+            i = nearest_beat(beats, t)
+            return max(0, min(len(beats), first + round((i - first) / per_bar) * per_bar))
+        a, b = bar_at(start), bar_at(end) if end <= beats[-1] else len(beats)
+        if b > a:
+            return a, b
+    marks = tempo_marks(beats, first, per_bar)
+    if not marks:
+        return 0, len(beats)
+    here = max([i for i, m in enumerate(marks) if m["t"] <= at + EDGE] or [0])
+    near = lambda i: abs(marks[i]["bpm"] / marks[here]["bpm"] - 1) <= SAME_SECTION
+    lo, hi = here, here
+    while lo > 0 and near(lo - 1):
+        lo -= 1
+    while hi + 1 < len(marks) and near(hi + 1):
+        hi += 1
+    a = 0 if lo == 0 else first + (marks[lo]["bar"] - 1) * per_bar
+    b = len(beats) if hi + 1 == len(marks) else first + (marks[hi + 1]["bar"] - 1) * per_bar
+    return a, b
+
+
 def edit(line, action, at=0.0, **given):
     beats, chords, cues = line["beats"], line["chords"], line["cues"]
+    if action in ("half_here", "double_here") and len(beats) > 8:
+        # Only this section counted in half or double time (a slow intro counted in eighths, a fast part in
+        # half time); the bars after it stay where they are, as a whole number of bars comes in or goes.
+        a, b = section(line, at)
+        per_bar = line["per_bar"]
+        if action == "double_here":
+            after = beats[a + 1:b + 1] + ([2 * beats[-1] - beats[-2]] if b == len(beats) else [])
+            new = [x for p, q in zip(beats[a:b], after) for x in (p, round((p + q) / 2, 4))]
+        else:
+            if (b - a) // per_bar % 2 and b + per_bar <= len(beats):  # an odd number of bars: take one more
+                b += per_bar
+            new = beats[a:b:2]
+        return {**line, "beats": beats[:a] + new + beats[b:]}
     if action == "half" and len(beats) > 8:
         odd = line["downbeat"] % 2
         return {**line, "beats": beats[odd::2], "downbeat": line["downbeat"] // 2}
@@ -125,6 +172,46 @@ def edit(line, action, at=0.0, **given):
     raise ValueError("unknown edit")
 
 
+def tempo_marks(beats, first, per_bar, cost=6.0):
+    """Where the tempo changes, as a transcriber marks it: [{"bar", "t", "bpm"}], the first bar always.
+    The bars' tempos are cut into stretches of steady tempo, each shown at its average to the nearest
+    BPM: the split with the least squared difference from the bars, plus `cost` for each stretch, so a
+    band's ordinary push and pull is not a change, a step of a BPM held for some bars is, and a slowdown
+    at the end gets a stretch per bar; a band speeding up all through (September) shows a step every few
+    BPM. Against Songsterr's tempo map of Sweet Child O' Mine: half a BPM off on average, and the changes
+    within a few bars of its."""
+    starts = beats[first::per_bar]
+    if len(starts) < 3:
+        return []
+    each = [60 * per_bar / (b - a) for a, b in zip(starts, starts[1:])]
+    n = len(each)
+    total, squares = [0.0], [0.0]
+    for x in each:
+        total.append(total[-1] + x)
+        squares.append(squares[-1] + x * x)
+
+    def spread(i, j):  # squared difference from their average, bars i to j - 1
+        s = total[j] - total[i]
+        return squares[j] - squares[i] - s * s / (j - i)
+
+    best, back = [0.0] + [float("inf")] * n, [0] * (n + 1)
+    for j in range(1, n + 1):
+        for i in range(max(0, j - 256), j):
+            value = best[i] + spread(i, j) + cost
+            if value < best[j]:
+                best[j], back[j] = value, i
+    stretches, j = [], n
+    while j > 0:
+        stretches.append((back[j], j))
+        j = back[j]
+    marks = []
+    for i, j in reversed(stretches):
+        bpm = round((total[j] - total[i]) / (j - i))
+        if not marks or marks[-1]["bpm"] != bpm:
+            marks.append({"bar": i + 1, "t": starts[i], "bpm": bpm})
+    return marks
+
+
 def view(line, key=0):
     """Everything the window draws, with names in the chosen key."""
     home = line["key"]
@@ -152,6 +239,7 @@ def view(line, key=0):
         else:
             cells.append({"name": chords[here]["name"] if here is not None else "", "fresh": here is not None})
     return {"beats": beats, "downbeat": first, "per_bar": per_bar, "sure": line["sure"],
-            "bpm": round(tempo(beats), 1), "cues": line["cues"], "chords": chords, "cells": cells,
+            "bpm": round(tempo(beats), 1), "tempos": tempo_marks(beats, first, per_bar),
+            "cues": line["cues"], "chords": chords, "cells": cells,
             "letters": letters, "key_letter": letters[home["root"]] if home else "",
             "key_mode": home["mode"] if home else ""}

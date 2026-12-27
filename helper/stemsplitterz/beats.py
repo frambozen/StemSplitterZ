@@ -3,12 +3,15 @@
 1. Onset curve: how suddenly the sound gets louder, 100 times a second. Drum
    hits and bass notes are sharp spikes. Each second, drums and bass count by
    how clearly they repeat: both when they agree, the clearer one when not.
-   Where neither repeats clearly, the grid keeps the song's tempo. Only a song
-   with no clear drums or bass anywhere falls back on the other stems.
+   Where neither repeats clearly, the other instruments (not the voice) lead
+   where they repeat clearly, as in an acoustic intro; a song with no clear
+   drums or bass anywhere falls back on them throughout.
 2. Local tempo: the delay at which the curve best matches a shifted copy of
-   itself, followed through the song so the tempo may drift. A first pass finds
-   the song's tempo; the second stays near it, so a drum pattern that changes
-   cannot pull the grid to another tempo.
+   itself, followed through the song so the tempo may drift. A first, wide
+   pass finds each part's tempo; the second stays near the tempo of the half
+   minute around it (in the octave nearest the song's), so a song may change
+   tempo a lot between sections (Stairway to Heaven, 72 to 103) while a drum
+   pattern that changes cannot pull the grid to double or half time.
 3. Beats: the chain of moments that lands on the strongest spikes while keeping
    close to the local tempo (dynamic programming, after Ellis 2007), then each
    beat is evened out against its neighbours so single hits cannot rush or drag.
@@ -24,6 +27,7 @@ FPS = RATE / HOP
 WINDOW = 1024
 SLOWEST, FASTEST = 45, 230
 CLEAR = 0.22  # _clarity above this is a beat; noise stays below 0.2
+BAND_CLEAR = 0.15  # the other instruments, where neither drums nor bass are clear: they repeat less exactly
 SURE_BEAT = 1.15  # kicks this much stronger on the beats than halfway between: the beat is not in doubt
 
 
@@ -78,7 +82,10 @@ def _clarity(curve):
     return np.interp(np.arange(len(curve)), np.arange(len(clear)) * step, clear)
 
 
-def _local_period(curve, hint):
+SECTION = 30  # seconds whose tempo sets each part's
+
+
+def _local_period(curve, hint, octave=None):
     """Beat length in frames, for every frame, and the song's own beat length."""
     size, step = int(10 * FPS), int(FPS)
     padded = np.pad(curve, (size // 2, size))
@@ -100,7 +107,8 @@ def _local_period(curve, hint):
     jump = 5 * change + np.where(change > 0.2, 15, 0)
 
     def follow(centre, width):
-        prior = np.exp(-0.5 * (np.log2(60 * FPS / lags / centre) / width) ** 2)
+        centre = np.broadcast_to(np.asarray(centre, dtype=float), (len(raw),))[:, None]  # one per second, or one
+        prior = np.exp(-0.5 * (np.log2(60 * FPS / lags[None] / centre) / width) ** 2)
         scores = raw * prior
         scores /= scores.max() + 1e-9  # loud, rhythmic passages lead; silence follows
         best, back = scores[0], []
@@ -114,17 +122,27 @@ def _local_period(curve, hint):
         path = np.array(path[::-1])
         return lags[path], scores[np.arange(len(path)), path]
 
+    # A listener's sense of the beat favours about 115 per minute. Small
+    # steps can still walk the path to another tempo, so take the tempo of
+    # its strongest seconds and follow the song again near that one.
+    found, weight = follow(115, 0.75)
     if hint:
         steady = 60 * FPS / hint
     else:
-        # A listener's sense of the beat favours about 115 per minute. Small
-        # steps can still walk the path to another tempo, so take the tempo of
-        # its strongest seconds and follow the song again near that one.
-        found, weight = follow(115, 0.75)
         order = np.argsort(found)
         middle = np.searchsorted(np.cumsum(weight[order]), weight.sum() / 2)
         steady = float(found[order][min(middle, len(found) - 1)])
-    periods = follow(60 * FPS / steady, 0.12)[0].astype(float)
+    # Near which tempo each part of the song is followed: the first pass's tempo around it (the middle of
+    # half a minute), so a song may change tempo a lot between its sections (a slow intro, a fast part);
+    # in the octave nearest the song's own tempo, as the first pass may count the eighths of a slow part.
+    tempo = 60 * FPS / found.astype(float)
+    reach = SECTION // 2
+    local = np.array([np.median(tempo[max(0, i - reach):i + reach + 1]) for i in range(len(tempo))])
+    home = 60 * FPS / steady
+    local = local * 2.0 ** np.round(np.log2(home / local))
+    if octave is not None:  # parts counted in double time (see _double_time)
+        local = local * np.interp(np.arange(len(local)), np.arange(len(octave)), octave)
+    periods = follow(local, 0.12)[0].astype(float)
     return np.interp(np.arange(len(curve)), np.arange(len(periods)) * step, periods), steady
 
 
@@ -165,9 +183,10 @@ def _sharpen(times, mono):
     moves = np.full(len(times), np.nan)
     for i, time in enumerate(times):
         middle = int(time * RATE / hop) - 2
-        piece = rise[max(0, middle - reach):middle + reach]
+        start = max(0, middle - reach)
+        piece = rise[start:max(start, middle + reach)]  # never a negative end: it would count from the end
         if len(piece) and piece.max() > floor:
-            peak = max(0, middle - reach) + int(piece.argmax()) + 2
+            peak = start + int(piece.argmax()) + 2
             moves[i] = peak * hop / RATE - time
     if np.isnan(moves).all():
         return times
@@ -178,14 +197,141 @@ def _sharpen(times, mono):
     return times + np.array(smooth)
 
 
+CHANGE = 0.18  # beat lengths this much apart (on a log scale, about a fifth): the tempo changes between sections
+
+
+def _changes(times, reach=4):
+    """Beats where the tempo changes: the beats before and after differ in length by more than CHANGE,
+    at the beat where they differ most."""
+    gaps = np.diff(times)
+    score = np.zeros(len(times))
+    for i in range(reach, len(times) - reach):
+        score[i] = abs(np.log(np.median(gaps[i:i + reach]) / np.median(gaps[i - reach:i])))
+    return [i for i in range(1, len(times) - 1)
+            if score[i] > CHANGE and score[i] == score[max(0, i - reach):i + reach + 1].max()]
+
+
 def _even(times, reach=4):
-    """Put each beat on the straight line through its neighbours."""
+    """Put each beat on the straight line through its neighbours, but not across a change of tempo:
+    that would turn a band's sudden new tempo into a slide."""
     index, out = np.arange(len(times)), times.copy()
-    for i in range(len(times)):
-        a, b = max(0, i - reach), min(len(times), i + reach + 1)
-        slope, offset = np.polyfit(index[a:b], times[a:b], 1)
-        out[i] = slope * i + offset
+    edges = [0, *_changes(times, reach), len(times)]
+    for lo, hi in zip(edges, edges[1:]):
+        for i in range(lo, hi):
+            a, b = max(lo, i - reach), min(hi, i + reach + 1)
+            if b - a >= 3:
+                slope, offset = np.polyfit(index[a:b], times[a:b], 1)
+                out[i] = slope * i + offset
     return out
+
+
+STRAIGHT = 32  # beats either side of the longer line a steady band's beats may be put on
+ASIDE = 0.02  # seconds: beats this far off that line make a stretch to decide on
+
+
+def _straighten(times, heard, reach=STRAIGHT):
+    """Where the drums and bass sit better on a longer straight line than on the beats found, the beats go
+    on that line: a kick pattern that pushes some beats a 16th early (Film Favorit's) can pull a few bars
+    of the chain onto those kicks, and a march with a kick on every other beat can slip half a beat (Welcome
+    to the Black Parade's), too long a stretch for _even to put right. Around each beat, of the lines through
+    some of the beats found, the one most hits fall on; each stretch off it is decided as a whole, by the
+    hits on it and on the beats found. Never across a change of tempo; a band that really drifts sits better
+    on its own beats and keeps them."""
+    index, line = np.arange(len(times)), times.copy()
+    near_hits = np.maximum.reduce([np.roll(heard, k) for k in range(-2, 3)])
+
+    def on(t):
+        return near_hits[np.clip((np.asarray(t) * FPS).astype(int), 0, len(heard) - 1)]
+
+    edges = [0, *_changes(times), len(times)]
+    step = STRAIGHT // 2
+    for lo, hi in zip(edges, edges[1:]):
+        if hi - lo <= 2 * step:
+            continue
+        steady = np.median((times[lo + step:hi] - times[lo:hi - step]) / step)  # a few bars do not sway it
+        for i in range(lo, hi):
+            a, b = max(lo, i - reach), min(hi, i + reach + 1)
+            if b - a <= 2 * step:
+                continue
+            rest = times[a:b] - steady * index[a:b]
+            agree = np.abs(rest[:, None] - rest[None]) < ASIDE
+            choices = np.flatnonzero(agree.sum(1) >= 4)  # lines through at least a bar of the beats
+            if not len(choices):
+                continue
+            heard_on = on(rest[choices, None] + steady * index[None, a:b]).sum(1)
+            near = agree[choices[heard_on.argmax()]]
+            slope, offset = steady, np.median(rest[near])
+            if near.sum() > step:  # enough of them to find the slope here too
+                slope, offset = np.polyfit(index[a:b][near], times[a:b][near], 1)
+            line[i] = slope * i + offset
+            line[i] -= round((line[i] - times[i]) / slope) * slope  # a line a whole beat on hits the same
+
+    out, gain = times.copy(), on(line) - on(times)
+    aside = np.flatnonzero(np.abs(line - times) > ASIDE)
+    off = np.abs(line - times) > ASIDE / 4
+    for run in np.split(aside, np.flatnonzero(np.diff(aside) > 1) + 1) if len(aside) else []:
+        first, last = run[0], run[-1]
+        while first > 0 and off[first - 1]:  # out to where it starts leaving the line
+            first -= 1
+        while last < len(times) - 1 and off[last + 1]:
+            last += 1
+        if gain[first:last + 1].sum() > 0:
+            out[first:last + 1] = line[first:last + 1]
+    # A stretch put on its line up to a change of tempo may run into the first beats after it: those of
+    # its beats go, so the next part keeps its own.
+    keep = [len(out) - 1]
+    for i in range(len(out) - 2, -1, -1):
+        after = out[keep[-1]] - (out[keep[-2]] - out[keep[-1]]) * 0.4 if len(keep) > 1 else out[keep[-1]]
+        if out[i] < min(after, out[keep[-1]] - 0.1):
+            keep.append(i)
+    return out[keep[::-1]]
+
+
+def _new_bar(times, downbeat, per_bar, heard):
+    """A new tempo starts a bar, as a transcriber writes it. Where the tempo changes a lot, the beats at the
+    new tempo reach back to the last beat at the old one (the stretch between, quiet or held, filled at the
+    new tempo); and where that is partway through a bar, or the bars after it are quiet until the new part
+    comes in (the held last bar of Welcome to the Black Parade's march, before the fast part), the old tempo
+    carries on to the end of the bar and the new one starts the next."""
+    def on(t):
+        frames = np.clip((np.asarray(t) * FPS).astype(int), 0, len(heard) - 1)
+        return np.array([heard[max(0, f - 2):f + 3].max() for f in frames])
+
+    for c in reversed(_changes(times)):
+        if c < 9 or c + 16 > len(times):
+            continue
+        old, new = np.median(np.diff(times[c - 9:c - 1])), np.median(np.diff(times[c + 1:c + 9]))
+        steady = [k for k in range(c - 2, c + 3) if np.all(np.abs(np.diff(times[k:k + 5]) - new) < 0.2 * new)]
+        if not steady:
+            continue
+        k = steady[0]  # the beats are the new tempo apart from here
+        last = next((j for j in range(k - 1, max(0, k - 5), -1)
+                     if abs(times[j] - times[j - 1] - old) < 0.2 * old), k - 1)  # and the old tempo up to here
+        gap = times[k] - times[last]
+        whole = max(1, round(gap / new))
+        if abs(gap - old) > 0.2 * old and abs(gap / whole - new) < 0.2 * new:  # stray beats between go
+            times = np.concatenate([times[:last + 1], np.linspace(times[last], times[k], whole + 1)[1:-1], times[k:]])
+            k = last
+        elif abs(gap - new) < 0.2 * new:
+            k = last
+        place = (k - downbeat) % per_bar  # of the beat the new tempo starts from, in its bar
+        # Where the new part comes in: until then, the quiet beats are the old tempo's, in whole bars.
+        heard_on = on(times[k:k + 64])
+        loud = 0.5 * np.median(heard_on[16:]) if len(heard_on) > 32 else np.inf
+        rolling = np.convolve(heard_on, np.ones(4) / 4, "valid")
+        enters = times[k + int(np.argmax(rolling >= loud))] if (rolling >= loud).any() else times[k]
+        rest_of_bar = (per_bar - place) % per_bar * old
+        bars = max(0, int((enters - times[k] - rest_of_bar) / (per_bar * old) + 0.3))
+        if rest_of_bar == 0 and bars == 0:
+            continue
+        finish = times[k] + old * np.arange(1, round(rest_of_bar / old) + bars * per_bar + 1)  # at the old tempo
+        first = k + 1 + int(np.argmin(np.abs(times[k + 1:] - finish[-1])))  # the new beat nearest the next bar
+        if abs(times[first] - finish[-1]) > new / 2 or first - k > 4 * per_bar * old / new:
+            continue
+        if on(times[k + 1:first]).mean() > 0.5 * on(times[first:first + 16]).mean():  # the new part has begun
+            continue
+        times = np.concatenate([times[:k + 1], finish[:-1], times[first:]])
+    return times
 
 
 def _sureness(kicks, times):
@@ -219,7 +365,7 @@ def _slips(times, span=16):
     return slipping
 
 
-def _bridge(times, clear, kicks, place=lambda beats: beats):
+def _bridge(times, clear, kicks, place=lambda beats: beats, heard=None):
     """One beat through the song, from the stretches where the beat is clear, as far
     as the first and last of them.
 
@@ -229,7 +375,9 @@ def _bridge(times, clear, kicks, place=lambda beats: beats):
     a neighbour that sits half a beat off and is unsure of its own beat moves by half
     a beat. Only then does `place` move each stretch's beats onto their hits, so a moved
     stretch lands on the kick. Gaps between stretches are filled with whole beats, evenly,
-    so nothing in them can pull a click aside."""
+    so nothing in them can pull a click aside: as many as the tempo either side gives, or, in
+    a long gap, as many as sit clearly better on what is `heard` in it (every instrument's
+    attacks, per frame), as a sparse part may move to its own tempo."""
     known = np.flatnonzero(clear)
     if len(known) < 4:
         return place(times)
@@ -267,7 +415,7 @@ def _bridge(times, clear, kicks, place=lambda beats: beats):
         if abs(off) > 0.25 and sure[i] < SURE_BEAT:
             half = pace / 2 if off > 0 else -pace / 2
             runs[i] = runs[i] - half if later else runs[i] + half
-    runs = [place(run) for run in runs]
+    runs = [r for r in (place(run[run >= 0]) for run in runs) if len(r)]  # none moved before the song starts
     out = [runs[0]]
     for run in runs[1:]:
         last = out[-1][-1]
@@ -275,9 +423,42 @@ def _bridge(times, clear, kicks, place=lambda beats: beats):
         run = run[run > last + 0.5 * pace]  # a moved stretch must not run into the one before
         if not len(run):
             continue
+        (left, _), (right, _) = steady(out[-1], True), steady(run, False)
+        if abs(np.log(right / left)) > CHANGE:
+            # Between two tempos (a break between a slow part and the next): beats at the one tempo, then
+            # the other, as many of each as fill the gap best, not an even spread at the average of both.
+            gap = run[0] - last
+            k, m = min(((k, m) for k in range(17) for m in range(17) if k + m), key=lambda km: abs(gap - km[0] * left - km[1] * right))
+            first = last + left * np.arange(1, k + 1)
+            second = run[0] - right * np.arange(m - 1, 0, -1)
+            out += [first[first < run[0] - 0.5 * right], second, run]
+            continue
         whole = max(1, round((run[0] - last) / pace))
+        if heard is not None and whole >= GAP_FIT:
+            whole = _fit_gap(last, run[0], whole, heard)
         out += [np.linspace(last, run[0], whole + 1)[1:-1], run]
     return np.concatenate(out)
+
+
+GAP_FIT = 16  # beats: a gap this long may take its own tempo
+GAP_RANGE = 0.15  # within this much of the tempo either side
+GAP_BETTER = 1.25  # if its beats (and half beats of a slow one) sit this much better on the attacks in it
+
+
+def _fit_gap(start, end, whole, heard):
+    """How many beats to put between `start` and `end`, where `whole` is what the tempo either side gives."""
+    def on(n):
+        split = 2 if (end - start) / n > 0.45 else 1  # beats and half beats, or a fast beat alone
+        grid = np.linspace(start, end, split * n + 1)[1:-1]
+        frames = np.minimum((grid * FPS).astype(int), len(heard) - 1)
+        return np.mean([heard[max(0, f - 2):f + 3].max() for f in frames])
+
+    spread = max(1, int(whole * GAP_RANGE))
+    best = max(range(max(1, whole - spread), whole + spread + 1), key=on)
+    return best if on(best) > GAP_BETTER * on(whole) else whole
+
+
+AGREE = 0.7  # how much the attacks must agree on where the eighths are (1: all exactly)
 
 
 def _follow(beats, curve, unclear, reach=4, taper=4):
@@ -297,13 +478,37 @@ def _follow(beats, curve, unclear, reach=4, taper=4):
     index = np.arange(len(beats))
     place = np.interp(strong / FPS, beats, index)  # each attack, in beats
     weight = curve[strong]
-    offset = np.zeros(len(beats))
+    offset, known = np.zeros(len(beats)), np.zeros(len(beats), bool)
     for i in np.flatnonzero(unclear):
         near = np.abs(place - i) <= reach
         if near.sum() < 4:
             continue
-        phase = np.angle(np.sum(weight[near] * np.exp(4j * np.pi * place[near]))) / (4 * np.pi)
-        offset[i] = phase  # in beats, within a quarter of a beat either way
+        mean = np.sum(weight[near] * np.exp(4j * np.pi * place[near])) / np.sum(weight[near])
+        offset[i] = np.angle(mean) / (4 * np.pi)
+        known[i] = abs(mean) > AGREE  # the attacks agree on where the eighths are (not a busy, syncopated part)
+    # Each offset is known only within a quarter of a beat either way; a band at a slightly different
+    # tempo drifts further. So each continues from its neighbour, starting where the drums or bass
+    # take over (where it is about nothing), as far as the stretch goes.
+    # Beats where the attacks do not agree get a straight line between their neighbours (and nothing at
+    # the drums), so the correction never jumps.
+    runs = np.split(np.flatnonzero(unclear), np.flatnonzero(np.diff(np.flatnonzero(unclear)) > 1) + 1)
+    for run in runs:
+        if not len(run):
+            continue
+        order = run[::-1] if run[-1] + 1 < len(beats) else run  # from the clear side
+        previous = 0.0
+        for i in order:
+            if known[i]:
+                offset[i] += 0.5 * round((previous - offset[i]) / 0.5)
+                previous = offset[i]
+        anchors = [(i, offset[i]) for i in run if known[i]]
+        if run[0] > 0:
+            anchors.insert(0, (run[0] - 1, 0.0))
+        if run[-1] + 1 < len(beats):
+            anchors.append((run[-1] + 1, 0.0))
+        if anchors:
+            at, value = zip(*anchors)
+            offset[run] = np.interp(run, at, value)
     smooth = np.array([np.median(offset[max(0, i - 2):i + 3]) for i in index])
     # ease out towards beats the drums or bass decide
     distance = np.full(len(beats), float(taper))
@@ -314,6 +519,90 @@ def _follow(beats, curve, unclear, reach=4, taper=4):
     pace = np.gradient(beats)
     moved = beats + smooth * pace
     return moved if np.all(np.diff(moved) > 0) else beats
+
+
+def _walk(last, pace, hits, until, steps=16):
+    """Beats after `last` through sparse hits (a band slowing down at the end, its last chords): for each
+    gap to the next hit, the number of beats that keeps the tempo nearest the one before. A hit that keeps
+    the tempo (within 5%) counts. One that slows it counts only if more of the hits in the next six beats
+    fall on the slower beat than on the old one (two, or the one left at the very end): a band slowing
+    down keeps slowing, while a band playing on with a few sparse hits, or one push on the "and", does
+    not. Then on at the last tempo."""
+    def fit(gap, pace):
+        n = min(range(1, steps + 1), key=lambda k: abs(np.log(gap / k / pace)))
+        return n, gap / n
+
+    out, hits = [], [h for h in hits if h > last + 0.6 * pace]
+    slowing = False  # the last step taken slowed down
+    i = 0
+    while i < len(hits):
+        n, step = fit(hits[i] - last, pace)
+        ok = abs(np.log(step / pace)) < 0.05  # keeps the tempo; more, step by step, would let it creep away
+        # Hits as dense as a band playing on fit many tempos, half time among them: only sparse hits
+        # (a beat or more apart) may change it.
+        sparse = sum(1 for h in hits[i + 1:] if h <= hits[i] + 4 * pace) <= 4
+        if not ok and sparse and 0.9 <= step / pace <= 1.3:  # slowing down (or barely faster): eighths are not beats
+            ahead = [h - hits[i] for h in hits[i + 1:] if 0.6 * step < h - hits[i] <= 6 * pace]
+
+            def explained(p):
+                return sum(1 for d in ahead if abs(d / p - round(d / p)) < 0.25)  # a band still slowing lands late
+
+            ok = explained(step) >= min(2, len(ahead)) > 0 and explained(step) > explained(pace)
+            ok = ok or (not ahead and slowing and step > pace)  # the last hit of a slowdown already under way
+        if ok:
+            out += list(np.linspace(last, hits[i], n + 1)[1:])
+            slowing = step > 1.05 * pace
+            last, pace = hits[i], step
+        i += 1
+    out += list(np.arange(last + pace, until, pace))
+    return np.array(out)
+
+
+DOUBLE = 2.0  # one of kick and snare this much stronger halfway between the beats, the other on them
+DOUBLE_BARS = 8  # the shortest part counted in double time, in bars of four
+DOUBLE_LOUD = 0.3  # and its drums at least this loud against the song's
+DOUBLE_GAP = 60  # seconds: a shorter part between two in double time is counted in double time too
+
+
+def _double_time(beats, mono, kick=None):
+    """Seconds (1 or 2 for each) of the song that are in double time: where, over at least DOUBLE_BARS
+    bars, one of kick and snare falls mostly on the beats and the other mostly halfway between them, so
+    the two take turns at twice the rate (rock's kick and snare on every beat, found at half the speed).
+    In a song at the right tempo both fall on the beats. The kick is the one split off when it has been:
+    the kit's low end also holds the snare's body. None when there is no such part."""
+    drums = mono["drums"]
+    ref = max(np.percentile(_spectrum(drums).max(1), 99), 1e-6)
+    low = kick if kick is not None else np.convolve(drums, np.ones(64) / 64, "same")
+    k = _onsets(_flux(_spectrum(low), ref))
+    s = _onsets(_flux(_spectrum(drums - np.convolve(drums, np.ones(32) / 32, "same")), ref))
+
+    def at(curve, times):
+        return np.array([curve[max(0, int(t * FPS) - 3):int(t * FPS) + 4].max(initial=0) for t in times])
+
+    halves = beats[:-1] + np.diff(beats) / 2
+    k_on, k_off, s_on, s_off = at(k, beats[:-1]), at(k, halves), at(s, beats[:-1]), at(s, halves)
+    span = 4 * DOUBLE_BARS
+    starts = range(0, len(halves) - span + 1, span // 4)
+    level = [sum(x[i:i + span].mean() for x in (k_on, k_off, s_on, s_off)) for i in starts]
+    double = np.zeros(len(beats), bool)
+    for i, loud in zip(starts, level):
+        w = slice(i, i + span)
+        ko, kf, so, sf = (x[w].mean() + 1e-9 for x in (k_on, k_off, s_on, s_off))
+        tempo = 60 / np.median(np.diff(beats[i:i + span + 1]))
+        turns = (kf > DOUBLE * ko and so > DOUBLE * sf) or (ko > DOUBLE * kf and sf > DOUBLE * so)
+        if turns and 2 * tempo <= FASTEST and loud > DOUBLE_LOUD * np.median(level):  # not a quiet break
+            double[i:i + span + 1] = True
+    if not double.any():
+        return None
+    seconds = int(beats[-1]) + 2
+    octave = np.ones(seconds)
+    runs = np.split(np.flatnonzero(double), np.flatnonzero(np.diff(np.flatnonzero(double)) > 1) + 1)
+    for run in runs:
+        octave[int(beats[run[0]]):int(beats[run[-1]]) + 1] = 2.0
+    for left, right in zip(runs, runs[1:]):  # a part between two in double time is counted as they are
+        if beats[right[0]] - beats[left[-1]] < DOUBLE_GAP:
+            octave[int(beats[left[-1]]):int(beats[right[0]]) + 1] = 2.0
+    return octave
 
 
 def _chords(mono, beats):
@@ -350,12 +639,29 @@ def _bar_line(beats, per_bar, kick, bass, rest):
 
 
 def detect(stems, bpm=None, per_bar=4):
-    """`stems` maps names to (2, samples) or (samples,). Returns beats in seconds, or none."""
+    """`stems` maps names to (2, samples) or (samples,): drums (the whole kit), bass, the rest, and the
+    kick on its own if it has been split off. Returns beats in seconds, or none.
+
+    A part may be played in double time over the song's main pulse (a punk part over a march, as in
+    Welcome to the Black Parade): the beats are found once, and the parts where the kick and snare take
+    turns between the beats are found again in double time."""
     mono = {k: v.mean(0) if v.ndim == 2 else v for k, v in stems.items()}
+    kick = mono.pop("kick", None)
+    found = _detect(mono, bpm, per_bar)
+    if bpm is None and len(found["beats"]) > 64:
+        octave = _double_time(np.array(found["beats"]), mono, kick)
+        if octave is not None:
+            found = _detect(mono, bpm, per_bar, octave, found["beats"][found["downbeat"]])
+    return found
+
+
+def _detect(mono, bpm, per_bar, octave=None, bar_one=None):
     seconds = len(mono["drums"]) / RATE
     empty = {"beats": [], "downbeat": 0, "per_bar": per_bar, "sure": False}
     rest = sum(v for k, v in mono.items() if k != "drums")
-    others = sum((v for k, v in mono.items() if k not in ("drums", "bass")), np.zeros_like(rest))
+    # The instruments besides drums and bass, without the voice: singing seldom marks the beat, and blurs
+    # a piano's (Welcome to the Black Parade's opening).
+    others = sum((v for k, v in mono.items() if k not in ("drums", "bass", "vocals")), np.zeros_like(rest))
     drum_bands, rest_bands = _spectrum(mono["drums"]), _spectrum(rest)
     reference = max(np.percentile(drum_bands.max(1), 99), np.percentile(rest_bands.max(1), 99))
     if seconds < 3 or reference < 1e-3:
@@ -378,11 +684,18 @@ def detect(stems, bpm=None, per_bar=4):
         weight = {k: v ** 2 for k, v in clear.items()}
         total = weight["hits"] + weight["notes"] + 1e-9
         curve = np.where(found, weight["hits"] / total * hits + weight["notes"] / total * notes, 0)
+        # A part with neither drums nor bass (an acoustic intro, a quiet middle) follows the other
+        # instruments where they repeat clearly, at their own tempo. Not after the drums and bass have
+        # finished: a song's last notes, played freely, are followed from hit to hit instead (_walk).
+        band = level(rest_onsets)
+        banded = ~found & (_clarity(band) > BAND_CLEAR) & (np.arange(len(found)) < np.flatnonzero(found)[-1])
+        curve = np.where(banded, band, curve)
+        found = found | banded
     else:
         curve, found = level(rest_onsets), np.ones(len(hits), bool)
     if curve.std() < 1e-6:
         return empty
-    period, steady = _local_period(curve, bpm)
+    period, steady = _local_period(curve, bpm, octave)
     # Where nothing repeats clearly, a faint even floor lets the chain carry on
     # at the song's tempo instead of following stray sounds.
     period = np.where(found, period, steady)
@@ -402,26 +715,34 @@ def detect(stems, bpm=None, per_bar=4):
     drummed = np.repeat(clear["hits"] > CLEAR, HOP)[:len(mono["drums"])]
     low = np.convolve(mono["drums"], np.ones(64) / 64, "same")  # below about 700 Hz: mostly the kick
     signal = np.where(drummed, low + 0.3 * mono["drums"], mono["drums"] + mono["bass"])
-    # Clarity looks 5 s either way, so only beats that deep inside a clear
-    # stretch anchor the grid; the ones nearer its edges are bridged too.
-    reach = int(5 * FPS)
-    deep = np.convolve(~found, np.ones(2 * reach + 1), "same") == 0
     chain = frames / FPS
     kicks = _onsets(drums[:, :4])
     kicks = kicks / max(np.percentile(kicks, 99), 1e-9)
-    beats = _even(_bridge(chain, deep[frames] & ~_slips(chain), kicks, lambda run: _sharpen(run, signal)))
+    # Every beat where the drums or bass (or, without them, the other instruments) are clear anchors the
+    # grid, not only those deep inside a clear stretch: the first bars after the drums come in are often
+    # played freely (Sweet Child O' Mine's bass solo), and a straight line through them is out by 80 ms.
+    heard = hits + notes + level(rest_onsets)
+    beats = _even(_bridge(chain, found[frames] & ~_slips(chain), kicks, lambda run: _sharpen(run, signal), heard))
+    beats = _straighten(beats, hits + notes)
     # Carry the tempo to both ends, so count-ins and quiet intros have a grid: the
     # line through the nearest beats, so a long quiet intro does not drift.
     ends = np.arange(min(16, len(beats)))
     head, tail = np.polyfit(ends, beats[:len(ends)], 1)[0], np.polyfit(ends, beats[-len(ends):], 1)[0]
     before = np.arange(beats[0] - head, 0, -head)[::-1]
-    after = np.arange(beats[-1] + tail, seconds, tail)
+    # After the last clear stretch, the beats go from hit to hit, so a band slowing to its end is followed.
+    strong = hits + notes
+    peaks = np.flatnonzero((strong[1:-1] > strong[:-2]) & (strong[1:-1] >= strong[2:])) + 1
+    peaks = peaks[strong[peaks] > 0.5] / FPS
+    after = _walk(beats[-1], tail, peaks, seconds)
     beats = np.concatenate([before, beats, after])
     beats = beats[(beats >= 0) & (beats < seconds)]
     beats = beats[np.concatenate([[True], np.diff(beats) > 0.1])]
     kick = drums[:, :4].sum(1)
     bass = bass_flux[:, :8].sum(1)
     downbeat = _bar_line(beats, per_bar, kick, bass, rest)  # the drums and bass decide the bar line
+    if bar_one is not None:  # found again in double time: a bar still starts where it did
+        downbeat = int(np.argmin(np.abs(beats - bar_one))) % per_bar
+    beats = _new_bar(beats, downbeat, per_bar, hits + notes + level(rest_onsets))
     if found.any() and not found.all():
         unclear = ~found[np.minimum((beats * FPS).astype(int), len(found) - 1)]
         beats = _follow(beats, level(rest_onsets), unclear)  # the same beats, nudged: the bar line holds

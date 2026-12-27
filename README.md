@@ -50,9 +50,9 @@ Up to eight stem tracks (Kick, Drums, Bass, Vocals, Lead guitar, Rhythm guitar, 
 
 ## Metronome and beats
 
-Beats are found in the drums and bass. Each moment, whichever of the two repeats more clearly leads; where neither does (a guitar intro, say), the click follows the other instruments, which may play freely there, a little ahead of the song's tempo and then behind it. The kick decides which half of the beat is the beat (a hi-hat or bass line often leans on the "and"), and each click lands on its kick, or on the bass note where only the bass is clear.
+Beats are found in the drums and bass. Each moment, whichever of the two repeats more clearly leads; where neither does (a guitar intro, say), the click follows the other instruments, which may play freely there, a little ahead of the song's tempo and then behind it. The kick decides which half of the beat is the beat (a hi-hat or bass line often leans on the "and"), and each click lands on its kick, or on the bass note where only the bass is clear. Every beat is found on its own, and each part of a song at its own tempo, so a band that drifts, speeds up or slows down is followed, including big changes between sections (Stairway to Heaven from 72 to 103) and the last hits of a slowdown at the end. A part played in double time over the song's pulse, where the kick and snare take turns between the beats (Welcome to the Black Parade's punk part after its march), is counted in double time (196, as a drum tab writes it), and a sparse stretch in it at its own tempo (176) is followed. Where neither drums nor bass play, the guitar, piano and the rest lead (an acoustic intro), not the voice. The beat ruler marks where the tempo changes, as a transcriber would (♩ 126): the song is cut into stretches of steady tempo, each at its average, so the ordinary push and pull of a band is not a change but a step of a BPM held for some bars is. The toolbar shows the tempo in force.
 
-**Fix the beat** halves or doubles the tempo, sets the meter, takes a tapped tempo (`T`), or finds the beats again (keeping beat 1 where it was). **This is beat 1** moves the whole grid so beat 1 is exactly at the playhead.
+**Fix the beat** halves or doubles the tempo, sets the meter, takes a tapped tempo (`T`), or finds the beats again (keeping beat 1 where it was). **This is beat 1** moves the whole grid so beat 1 is exactly at the playhead. A part may still be found in half or double time, where both fit the music: **½ here** and **2× here** change only the section at the playhead, between the cues around it (or, with no cues, the stretch at much the same tempo).
 
 ## Cues
 
@@ -138,7 +138,7 @@ cd helper && "$PY" -m stemsplitterz selftest          # the real model on a synt
 - Songs up to 10 minutes and 200 MB.
 - Guitar and piano are the standard model's weakest stems; the high-quality model is much better at both.
 - Chords: on 12 generated test songs, root and major/minor were right 93% of the time on average, and 56% on the one with distorted power chords. Expect less on real recordings.
-- A song that truly changes tempo stays close to its main tempo; tap the tempo to override.
+- Tempo marks may fall a few bars from where a transcriber puts them, and a sudden change where neither drums nor bass play may be missed. A slow, free ending after a double-time part (Black Parade's last bars, at 86) stays in the fast count. For songs split before this, **Detect again** finds the slowdown at the end, a drumless intro's beats and double-time parts.
 - Hand percussion (congas, shakers) cannot be split off; it stays with the drums.
 - A URL download fails if the network or a DNS filter blocks the site's media servers (for YouTube, `googlevideo.com`); the log says why.
 - The app is signed only for this Mac. Sharing a ready-made copy needs an Apple Developer ID.
