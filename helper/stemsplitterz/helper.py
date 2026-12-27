@@ -138,7 +138,7 @@ class Helper:
             elif action == "detect_chords":
                 line = self.studio.redetect_chords(song)
             else:
-                given = {**given, "key": key} if action == "set_chord" else given
+                given = {**given, "key": key} if action in ("set_chord", "set_key") else given
                 try:
                     line = self.studio.save_timeline(song, timeline.edit(self.studio.timeline(song), action, at, **given))
                 except Exception:

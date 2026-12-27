@@ -1101,3 +1101,19 @@ def test_changes_to_the_beats_can_be_undone(app, tmp_path):
     assert app.ask("edit", song="Undo", action="set_tempo", from_bar=9, to_bar=2, bpm=5) == {"error": "bad_request"}
     back = app.ask("edit", song="Undo", action="undo_beats")
     assert back["beats"] == first["beats"] and back["undo"] == first["undo"]
+
+
+def test_the_key_its_scale_and_where_its_root_is():
+    line = {"beats": [], "downbeat": 0, "per_bar": 4, "sure": True, "chords": [], "cues": [],
+            "key": {"root": 9, "mode": "minor"}}
+    a = timeline.view(line)["scale"]
+    assert a["notes"] == ["A", "B", "C", "D", "E", "F", "G"] and a["pentatonic"] == ["A", "C", "D", "E", "G"]
+    assert (a["relative"], a["relative_mode"]) == ("C", "major") and (a["low_e"], a["a_string"], a["box"]) == (5, 0, 5)
+    f = timeline.view({**line, "key": {"root": 5, "mode": "major"}})["scale"]
+    assert f["notes"] == ["F", "G", "A", "B♭", "C", "D", "E"] and f["box"] == 10  # D minor's box: the D on the low E
+    # Up two semitones for practice: B minor, its root at fret 7.
+    assert timeline.view(line, key=2)["scale"]["low_e"] == 7
+    # Set by hand, as shown in the key being practised (+2: B minor shown, so D major means C major in the song).
+    fixed = timeline.edit(line, "set_key", root=2, mode="major", key=2)
+    assert fixed["key"] == {"root": 0, "mode": "major"}
+    assert timeline.view({**line, "key": None})["scale"] is None

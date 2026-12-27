@@ -22,6 +22,23 @@ ON_A = {"": (-1, 0, 2, 2, 2, 0), "m": (-1, 0, 2, 2, 1, 0), "7": (-1, 0, 2, 0, 2,
         "m7": (-1, 0, 2, 0, 1, 0), "sus4": (-1, 0, 2, 2, 3, 0), "5": (-1, 0, 2, 2, -1, -1), "dim": (-1, 0, 1, 2, 1, -1)}
 
 
+STEPS = {"major": (0, 2, 4, 5, 7, 9, 11), "minor": (0, 2, 3, 5, 7, 8, 10)}
+PENTATONIC = {"major": (0, 2, 4, 7, 9), "minor": (0, 3, 5, 7, 10)}
+
+
+def scale(home, letters):
+    """What a player wants to know about the key: its notes and pentatonic, the relative key (the same notes),
+    and where its root lies on a guitar or bass in standard tuning: the fret on the low E and A strings, and the
+    fret the minor pentatonic's first box starts at (the relative minor's root on the low E string)."""
+    root, mode = home["root"], home["mode"]
+    relative = {"root": (root + 9) % 12, "mode": "minor"} if mode == "major" else {"root": (root + 3) % 12, "mode": "major"}
+    minor_root = root if mode == "minor" else relative["root"]
+    return {"root": root, "mode": mode, "notes": [letters[(root + s) % 12] for s in STEPS[mode]],
+            "pentatonic": [letters[(root + s) % 12] for s in PENTATONIC[mode]],
+            "relative": letters[relative["root"]], "relative_mode": relative["mode"],
+            "low_e": (root - 4) % 12, "a_string": (root - 9) % 12, "box": (minor_root - 4) % 12}
+
+
 def guitar_shape(root, kind):
     if (root, kind) in OPEN:
         return list(OPEN[root, kind])
@@ -146,6 +163,12 @@ def edit(line, action, at=0.0, **given):
         moved = [round(b + shift, 4) for b in beats]
         gone = sum(b < 0 for b in moved)  # past the start of the song
         return {**line, "beats": moved[gone:], "downbeat": (i - gone) % line["per_bar"]}
+    if action == "set_key":
+        # As shown, in the key being practised; kept in the song's own.
+        mode = given["mode"]
+        if mode not in STEPS:
+            raise ValueError("unknown mode")
+        return {**line, "key": {"root": (int(given["root"]) - int(given.get("key", 0))) % 12, "mode": mode}}
     if action == "meter":
         n = min(max(int(given["per_bar"]), 2), 7)
         return {**line, "per_bar": n, "downbeat": line["downbeat"] % n}
@@ -268,4 +291,4 @@ def view(line, key=0):
             "bpm": round(tempo(beats), 1), "tempos": tempo_marks(beats, first, per_bar),
             "cues": line["cues"], "chords": chords, "cells": cells,
             "letters": letters, "key_letter": letters[home["root"]] if home else "",
-            "key_mode": home["mode"] if home else ""}
+            "key_mode": home["mode"] if home else "", "scale": scale(home, letters) if home else None}

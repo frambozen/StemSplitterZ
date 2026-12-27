@@ -206,6 +206,20 @@ struct Line: Decodable {
     var keyLetter = ""
     var keyMode = ""
     var undo = 0 // changes to the beats that can be undone
+    var scale: Scale?
+}
+
+/// The song's key, in the key being practised, and where its root is on the neck in standard tuning.
+struct Scale: Decodable {
+    let root: Int
+    let mode: String
+    let notes: [String]
+    let pentatonic: [String]
+    let relative: String
+    let relativeMode: String
+    let lowE: Int // fret of the root on the low E string
+    let aString: Int // and on the A string
+    let box: Int // fret where the first box of the minor pentatonic starts
 }
 
 /// One note of a tab: when it starts (the time of the 16th it sits on), and where on the neck.

@@ -85,6 +85,8 @@ struct SidebarView: View {
                     Divider()
                     PracticeView()
                     Divider()
+                    KeyView()
+                    Divider()
                     GuitarPartsView()
                     KickView()
                     Divider()
@@ -842,6 +844,66 @@ struct PracticeView: View {
                 .disabled(!more)
                 .accessibilityLabel(title + " +")
         }
+    }
+}
+
+/// The song's key: its root and scale, the pentatonic to solo with, the relative key, and where the root is
+/// on the neck in standard tuning; in the key being practised. Set by hand where the chords got it wrong.
+struct KeyView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let scale = model.line.scale
+        SideSection(title: model.t("Nada dasar dan tangga nada", "Key and scale"), detail: scale.map(name) ?? "") {
+            if let scale {
+                row(model.t("Tangga nada", "Scale"), scale.notes.joined(separator: " "))
+                row(model.t("Pentatonik", "Pentatonic"), scale.pentatonic.joined(separator: " "))
+                row(model.t("Relatif", "Relative"), "\(scale.relative) \(modeName(scale.relativeMode))"
+                    + model.t(" (nada sama)", " (same notes)"))
+                row(model.t("Nada dasar", "Root"), model.t("senar E rendah \(fret(scale.lowE)), senar A \(fret(scale.aString))",
+                                                         "low E string \(fret(scale.lowE)), A string \(fret(scale.aString))"))
+                row(model.t("Kotak 1", "Box 1"), model.t("pentatonik minor mulai \(fret(scale.box))",
+                                                         "minor pentatonic starts at \(fret(scale.box))"))
+            } else {
+                Text(model.t("Nada dasar lagu ini belum ditemukan.", "This song's key hasn't been found."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                Text(model.t("Ganti", "Change")).foregroundStyle(.secondary)
+                Picker("", selection: Binding(get: { scale?.root ?? -1 }, set: { set(root: $0, mode: scale?.mode ?? "major") })) {
+                    if scale == nil { Text("–").tag(-1) }
+                    ForEach(Array(model.line.letters.enumerated()), id: \.offset) { index, letter in Text(letter).tag(index) }
+                }
+                .labelsHidden().frame(width: 72)
+                Picker("", selection: Binding(get: { scale?.mode ?? "major" }, set: { set(root: scale?.root ?? 0, mode: $0) })) {
+                    Text(modeName("major")).tag("major")
+                    Text(modeName("minor")).tag("minor")
+                }
+                .labelsHidden()
+            }
+            .disabled(model.wanted.key != model.practice.key) // while a new key is prepared, the letters are the old one's
+        }
+    }
+
+    private func set(root: Int, mode: String) {
+        guard root >= 0 else { return }
+        model.edit("set_key", ["root": root, "mode": mode])
+    }
+
+    private func name(_ scale: Scale) -> String { "\(scale.notes[0]) \(modeName(scale.mode))" }
+
+    private func modeName(_ mode: String) -> String { mode == "minor" ? "minor" : model.t("mayor", "major") }
+
+    private func fret(_ fret: Int) -> String {
+        fret == 0 ? model.t("lepas (atau fret 12)", "open (or fret 12)") : model.t("fret \(fret)", "fret \(fret)")
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
+            Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout)
     }
 }
 
