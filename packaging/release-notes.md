@@ -1,0 +1,35 @@
+StemSplitterZ splits a song into stems on your Mac — drums, bass, vocals, guitar, piano and other,
+plus the kick and the lead guitar on their own — with a mixer, metronome, chords, tabs, cues and
+stage outputs to practise and play along. Songs are never uploaded: everything runs on your Mac.
+
+## Install (Apple silicon)
+
+1. Download **StemSplitterZ-1.0.0.dmg** below, open it and drag **StemSplitterZ** onto **Applications**.
+2. Open StemSplitterZ. The first time, macOS says it can't verify the app, because it isn't signed with
+   a paid Apple Developer ID: click **Done**, open **System Settings › Privacy & Security**, scroll down,
+   click **Open Anyway** next to StemSplitterZ and confirm. After that it opens normally.
+3. The first split downloads the standard model (about 105 MB). To add songs from a URL, also install
+   ffmpeg: `brew install ffmpeg`.
+
+Intel Macs: install from the source code — see the README.
+
+## What's in 1.0.0
+
+- **Stems** from a file or a YouTube URL, playing while the rest is still splitting; a standard model
+  and a slower High quality one
+- **Mixer** with volume, mute and solo per stem, and an output per stem for the stage
+- **Metronome** that follows the band, with tempo marks where the tempo changes — big changes and
+  double-time parts included — and a count-in
+- **Fix the beat** by hand: half or double one section, or set the tempo of some bars from the sidebar or
+  by Option-clicking the metronome track, hearing and seeing the new tempo before you set it, with Undo
+- **Chords** as a chart with guitar shapes, and **key and scale** with the pentatonic and where the root
+  sits on the neck
+- **Tabs** for guitar and bass, transcribed and editable, or found online
+- **Practice**: speed 50–125% and key ±6 semitones, loops between cues, cues in your own recorded voice
+- **Tone clips** of a stem, dragged straight into TONE3000's search by audio to find matching amp captures
+
+## Good to know
+
+- The optional High quality, kick and lead/rhythm models have no clear licence: personal use only.
+- Detected tempo, chords and key can be off on some songs; all of them can be fixed by hand in the app.
+- YouTube sometimes refuses a download for a moment; StemSplitterZ tries again before giving up.

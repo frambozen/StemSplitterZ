@@ -1,6 +1,8 @@
 name: DMG
 # The app with its own Python and splitting engine inside, as a DMG anyone with an Apple silicon Mac can open.
-# Each run keeps the DMG as a download on the run's page; a tag like v1.0.0 also puts it on a draft release.
+# Each run keeps the DMG as a download on the run's page. A tag like v1.0.0 also puts it on that tag's release:
+# the one there is already (a draft included), or a new draft with the notes in packaging/release-notes.md.
+# Make releases by pushing a tag, not with GitHub's New release page.
 on:
   push:
     branches: [dmg-build]
@@ -35,7 +37,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A draft, so the notes can be read and edited before anyone sees it; Publish makes it public.
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --draft --generate-notes --title "StemSplitterZ ${GITHUB_REF_NAME#v}"
-          gh release upload "$GITHUB_REF_NAME" .build/dmg/StemSplitterZ-*.dmg --clobber
+          TAG="$GITHUB_REF_NAME"
+          DMG="$(ls .build/dmg/StemSplitterZ-*.dmg)"
+          # A release for this tag already, a draft included? "gh release view TAG" does not see drafts, and a
+          # second draft would get the DMG while the first one is published without it (as v1.0.0 was).
+          FOUND="$(gh release list --limit 100 --json tagName --jq ".[] | select(.tagName == \"$TAG\") | .tagName" | head -1)"
+          if [ -n "$FOUND" ]; then
+            gh release upload "$TAG" "$DMG" --clobber
+          else
+            # A draft with the DMG already in it, so its notes can be read before anyone sees it.
+            NOTES=(--generate-notes)
+            [ -f packaging/release-notes.md ] && NOTES=(--notes-file packaging/release-notes.md)
+            gh release create "$TAG" "$DMG" --draft --title "StemSplitterZ ${TAG#v}" "${NOTES[@]}"
+          fi
+          # The DMG is on the release, or this step fails.
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx "$(basename "$DMG")"
+          echo "$(basename "$DMG") is on the $TAG release"
