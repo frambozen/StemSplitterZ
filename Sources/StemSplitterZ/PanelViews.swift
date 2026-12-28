@@ -170,7 +170,7 @@ struct FixBeatView: View {
                     .help(model.t("Gandakan tempo bagian ini saja", "Double the tempo of this section only"))
             }
             .disabled(model.line.beats.isEmpty)
-            TempoByHand()
+            TempoByHand(playhead: model.playhead)
             HStack(spacing: 8) {
                 SideButton(model.t("Ini ketukan 1", "This is beat 1")) { model.edit("beat_one") }.disabled(model.line.beats.isEmpty)
                 SideButton(model.t("Ketuk tempo", "Tap tempo")) { model.tapTempo() }
@@ -194,59 +194,84 @@ struct FixBeatView: View {
 
 /// Some bars at one tempo, by hand: where the ruler's tempo marks are wrong, a section's tempo is set, a
 /// change is added (a stretch inside a section) or taken away (two sections at one tempo), or a wobble
-/// is evened out. The bars before and after stay where they are on the music.
+/// is evened out. The bars before and after stay where they are on the music. The same new tempo as
+/// Option-clicking the metronome track: editing either shows the bars, the grid and the click at it.
 struct TempoByHand: View {
     @EnvironmentObject private var model: AppModel
-    @State private var from = 1
-    @State private var to = 1
-    @State private var bpm = 120
+    @ObservedObject var playhead: Playhead
+    @FocusState private var typing: Field?
+
+    private enum Field { case from, to, bpm }
+
+    /// The new tempo being edited, here or on the metronome track, or else the stretch at the playhead, as it
+    /// moves: after a new tempo is set or left, the fields show where the playhead is now.
+    private var shown: (from: Int, to: Int, bpm: Int) {
+        if let point = model.tempoPoint { return (point.bar, point.until, point.bpm) }
+        return tempoStretch(at: playhead.time + AppModel.edge, model.line) ?? (1, 1, 120)
+    }
 
     var body: some View {
+        let shown = shown
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
                 Text(model.t("Bar", "Bars"))
-                number($from, width: 40)
+                number(shown.from, width: 40, field: .from) { model.setTempoPoint(from: $0, to: shown.to, bpm: shown.bpm) }
                 Text("–")
-                number($to, width: 40)
+                number(shown.to, width: 40, field: .to) { model.setTempoPoint(from: shown.from, to: $0, bpm: shown.bpm) }
                 Text("♩")
-                number($bpm, width: 44)
+                number(shown.bpm, width: 44, field: .bpm) { model.setTempoPoint(from: shown.from, to: shown.to, bpm: $0) }
             }
-            FitNote(from: from, to: to, bpm: bpm).font(.callout)
+            FitNote(from: shown.from, to: shown.to, bpm: shown.bpm).font(.callout)
             HStack(spacing: 8) {
-                SideButton(model.t("Atur tempo", "Set tempo")) {
-                    model.edit("set_tempo", ["from_bar": from, "to_bar": to, "bpm": bpm])
-                }
+                SideButton(model.t("Atur tempo", "Set tempo")) { set() }
                 .help(model.t("Bar-bar ini pada tempo ini; bar sesudahnya tetap di tempatnya",
                               "These bars at this tempo; the bars after them stay where they are"))
                 SideButton(model.t("Ratakan", "Even out")) {
-                    model.edit("set_tempo", ["from_bar": from, "to_bar": to])
+                    model.edit("set_tempo", ["from_bar": shown.from, "to_bar": shown.to])
+                    model.removeTempoPoint()
                 }
                 .help(model.t("Bar-bar ini pada satu tempo yang rata, sesuai musiknya",
                               "These bars at one even tempo, as the music has it"))
             }
             HStack(spacing: 8) {
-                SideButton(model.t("Bagian di playhead", "Section at playhead")) { fill() }
+                SideButton(model.t("Bagian di playhead", "Section at playhead")) {
+                    model.removeTempoPoint() // the stretch at the playhead, not the one being edited
+                    let stretch = self.shown
+                    model.setTempoPoint(from: stretch.from, to: stretch.to, bpm: stretch.bpm)
+                }
                 SideButton(model.t("Urungkan", "Undo")) { model.edit("undo_beats") }.disabled(model.line.undo == 0)
             }
         }
         .disabled(model.line.beats.isEmpty)
-        .onAppear { fill() }
-        .onChange(of: model.song?.song) { fill() }
+        // Set or left (here, with the cross under the track, or Esc): the cursor leaves the fields too.
+        .onChange(of: model.tempoPoint == nil) { _, gone in if gone { typing = nil } }
     }
 
-    /// The stretch of steady tempo at the playhead, as the ruler marks it.
-    private func fill() {
-        guard let stretch = tempoStretch(at: model.playhead.time + AppModel.edge, model.line) else { return }
-        (from, to, bpm) = stretch
+    private func set() {
+        if model.tempoPoint != nil {
+            model.applyTempoPoint()
+        } else {
+            let stretch = shown
+            model.edit("set_tempo", ["from_bar": stretch.from, "to_bar": stretch.to, "bpm": stretch.bpm])
+        }
     }
 
     /// A number taken at each keystroke: a field's value otherwise waits for Return or for another field,
-    /// and clicking Set tempo straight after typing would use the number from before. Return sets the tempo.
-    private func number(_ value: Binding<Int>, width: CGFloat) -> some View {
-        TextField("", text: Binding(get: { String(value.wrappedValue) },
-                                    set: { text in if let number = Int(text.filter(\.isNumber)) { value.wrappedValue = number } }))
+    /// and clicking Set tempo straight after typing would use the number from before. Typing shows the bars on
+    /// the metronome track, the grid at the new tempo and the click following it; Return sets the tempo.
+    private func number(_ value: Int, width: CGFloat, field: Field, change: @escaping (Int) -> Void) -> some View {
+        // Only while the cursor is in it: a field also hands over its text as it is left, after the new tempo
+        // was set or left, which would start it again.
+        TextField("", text: Binding(get: { String(value) }, set: { text in
+            if typing == field, let number = Int(text.filter(\.isNumber)) { change(number) }
+        }))
             .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: width)
-            .onSubmit { model.edit("set_tempo", ["from_bar": from, "to_bar": to, "bpm": bpm]) }
+            .focused($typing, equals: field)
+            .onSubmit { set() }
+            .onExitCommand { // nothing typed yet, so no new tempo to leave: Esc still leaves the field
+                typing = nil
+                DispatchQueue.main.async { model.removeTempoPoint() } // after the field hands over its text
+            }
     }
 }
 

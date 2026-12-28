@@ -79,6 +79,14 @@ struct StemSplitterZApp: App {
 
 @MainActor
 private func handleKey(_ event: NSEvent, _ model: AppModel) -> Bool {
+    // Esc leaves a new tempo, even from one of its number fields (which would otherwise keep Esc to themselves):
+    // the bars, grid and click go back, and the cursor leaves the field. The cursor first: a field hands over
+    // its text as it is left, which would start the new tempo again; the new tempo goes after that.
+    if event.keyCode == 53, model.screen == .mixer, model.tempoPoint != nil {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        DispatchQueue.main.async { model.removeTempoPoint() }
+        return true
+    }
     if model.screen == .mixer, !model.preview, !(NSApp.keyWindow?.firstResponder is NSTextView), handleTabKey(event, model) {
         return true
     }
@@ -94,10 +102,6 @@ private func handleKey(_ event: NSEvent, _ model: AppModel) -> Bool {
     }
     if event.keyCode == 53, model.clip != nil { // Esc
         model.removeClip()
-        return true
-    }
-    if event.keyCode == 53, model.tempoPoint != nil { // Esc
-        model.removeTempoPoint()
         return true
     }
     switch key {
