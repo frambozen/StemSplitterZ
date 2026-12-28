@@ -28,7 +28,7 @@ bash install.sh
 open ~/Applications/StemSplitterZ.app
 ```
 
-The first run downloads the engine and the standard model. After changing only the app's code, `bash install.sh app` rebuilds it quickly; after a change to `helper/requirements.txt`, run `bash install.sh` again. Finished songs go to `~/Music/StemSplitterZ`, and songs split by the browser version (0.x) appear as well. `bash uninstall.sh` removes everything except your songs.
+The script first checks this Mac and offers to install what is missing (it asks before each): Apple's developer tools, Python 3.12 and ffmpeg (with Homebrew, if you have it; otherwise it says where to get them). The first run then downloads the engine and the standard model. If the app does not build, it shows the compiler's errors and your macOS, Swift and Xcode versions; older developer tools are the usual cause. After changing only the app's code, `bash install.sh app` rebuilds it quickly; after a change to `helper/requirements.txt`, run `bash install.sh` again. Finished songs go to `~/Music/StemSplitterZ`, and songs split by the browser version (0.x) appear as well. `bash uninstall.sh` removes everything except your songs.
 
 To work on it in Xcode, run `bash install.sh` once, then open `Package.swift`.
 
