@@ -2,18 +2,25 @@ StemSplitterZ splits a song into stems on your Mac — drums, bass, vocals, guit
 plus the kick and the lead guitar on their own — with a mixer, metronome, chords, tabs, cues and
 stage outputs to practise and play along. Songs are never uploaded: everything runs on your Mac.
 
+## New in 1.0.1
+
+- **Songs from a URL need nothing installed.** You no longer need ffmpeg (`brew install ffmpeg`): the first
+  song from a URL downloads it once (about 40 MB), checked like the models and kept with them, and every
+  song after that uses it. If that download can't be made, YouTube songs still come in.
+
 ## Install (Apple silicon)
 
-1. Download **StemSplitterZ-1.0.0.dmg** below, open it and drag **StemSplitterZ** onto **Applications**.
+1. Download **StemSplitterZ-1.0.1.dmg** below, open it and drag **StemSplitterZ** onto **Applications**.
+   If you have 1.0.0, replace it; your songs and settings stay.
 2. Open StemSplitterZ. The first time, macOS says it can't verify the app, because it isn't signed with
    a paid Apple Developer ID: click **Done**, open **System Settings › Privacy & Security**, scroll down,
    click **Open Anyway** next to StemSplitterZ and confirm. After that it opens normally.
-3. The first split downloads the standard model (about 105 MB). Songs from a URL need nothing more: the first
-   one downloads ffmpeg once (about 40 MB), the same way.
+3. The first split downloads the standard model (about 105 MB), and the first song from a URL downloads
+   ffmpeg (about 40 MB), each only once.
 
 Intel Macs: install from the source code — see the README.
 
-## What's in 1.0.0
+## What's in StemSplitterZ
 
 - **Stems** from a file or a YouTube URL, playing while the rest is still splitting; a standard model
   and a slower High quality one

@@ -5,8 +5,8 @@
   <key>CFBundleName</key><string>StemSplitterZ</string>
   <key>CFBundleDisplayName</key><string>StemSplitterZ</string>
   <key>CFBundleIdentifier</key><string>local.stemsplitterz.app</string>
-  <key>CFBundleVersion</key><string>1.0.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>1.0.1</string>
+  <key>CFBundleShortVersionString</key><string>1.0.1</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>StemSplitterZ</string>
   <key>CFBundleIconFile</key><string>StemSplitterZ</string>
