@@ -27,11 +27,11 @@ A native Mac app that splits a song into stems (drums, bass, vocals, guitar, pia
 2. Open it and drag **StemSplitterZ** onto **Applications**.
 3. Open StemSplitterZ. The first time, macOS says it cannot verify the app, because it is not signed with a paid Apple Developer ID: click **Done**, open **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to StemSplitterZ, then confirm. After that it opens normally.
 
-Everything it needs is inside (its own Python and splitting engine), except the models: the standard one (about 105 MB) is downloaded the first time you split a song, and the optional ones the first time you choose them. To add songs from a URL you also need ffmpeg (`brew install ffmpeg`). Intel Macs use the steps below.
+Everything it needs is inside (its own Python and splitting engine), except the models: the standard one (about 105 MB) is downloaded the first time you split a song, and the optional ones the first time you choose them. Songs from a URL need nothing more: YouTube and most sites offer audio the app reads on its own, and for the few that don't, it downloads ffmpeg once (about 40 MB), the same way. Intel Macs use the steps below.
 
 ### From the source code
 
-You need macOS 14 or later, Apple's developer tools (`xcode-select --install`, or Xcode), Python 3.12 (`brew install python@3.12`) and about 3 GB of space. To add songs from a URL you also need ffmpeg (`brew install ffmpeg`).
+You need macOS 14 or later, Apple's developer tools (`xcode-select --install`, or Xcode), Python 3.12 (`brew install python@3.12`) and about 3 GB of space. ffmpeg is optional: if it is installed, songs from a URL are converted with it; if not, the app downloads it the first time a site needs it.
 
 ```bash
 bash install.sh
@@ -193,7 +193,7 @@ cd helper && "$PY" -m stemsplitterz selftest          # the real model on a synt
 | yt-dlp | Unlicense |
 | PyTorch (Intel only) | BSD-style |
 | libsndfile, soxr | LGPL 2.1 |
-| ffmpeg (installed separately, for URL downloads) | LGPL or GPL, depending on the build |
+| ffmpeg (the Mac's own, or [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) b6.1.1 downloaded when a site's audio needs converting) | LGPL or GPL, depending on the build |
 | `htdemucs_6s` weights | Their licence is unconfirmed. Check it before commercial use. |
 | BS-RoFormer SW weights (optional) | Unknown: no licence has been granted; the source model card says so. Personal use only. |
 | DrumSep 5-stem weights by jarredou (optional) | None published; the author's upload is gone, and the copy used matches on two mirrors. Personal use only. |

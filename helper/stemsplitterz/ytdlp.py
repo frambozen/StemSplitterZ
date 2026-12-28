@@ -122,39 +122,15 @@ def _run(cmd, on_progress, cancel):
     return proc.returncode, tail
 
 
-RETRIES = (3, 8)  # seconds to wait before each new try when YouTube refuses a download (HTTP 403)
-
-
-def download(url: str, target_dir: str, on_progress=None, cancel=None) -> Path:
-    """Download audio from *url* as a WAV file inside *target_dir*.
-
-    *on_progress(fraction)* is called with values between 0 and 1.
-    *cancel* is a ``threading.Event``; when set the download is aborted.
-
-    YouTube sometimes refuses a download for a few moments (HTTP 403); it is tried again then, after
-    RETRIES seconds, before giving up.
-
-    Returns the path to the downloaded WAV file.
-    """
-    target = Path(target_dir) / "audio.%(ext)s"
-    cmd = [
-        *_ytdlp_command(),
-        "--no-playlist",
-        "--no-warnings",
-        "--newline",              # one progress line per update
-        "-x",                     # extract audio only
-        "--audio-format", "wav",  # convert to WAV (readable by soundfile)
-        "--audio-quality", "0",   # best quality
-        "-o", str(target),
-        "--", url,
-    ]
+def _tries(cmd, target_dir, on_progress, cancel):
+    """Run yt-dlp, again after RETRIES seconds when YouTube refuses (HTTP 403); a DownloadError if it fails."""
     for wait in (*RETRIES, None):
         code, tail = _run(cmd, on_progress, cancel)
         if cancel is not None and cancel.is_set():
             from .engine import Cancelled
             raise Cancelled
         if code == 0:
-            break
+            return
         refused = any(re.search(r"HTTP Error 403|403 Forbidden", line) for line in tail)
         if not refused or wait is None:
             raise DownloadError(" | ".join(tail) or "yt-dlp exited with an error")
@@ -164,6 +140,59 @@ def download(url: str, target_dir: str, on_progress=None, cancel=None) -> Path:
         if (cancel or threading.Event()).wait(wait):  # cancelled while waiting
             from .engine import Cancelled
             raise Cancelled
+
+
+RETRIES = (3, 8)  # seconds to wait before each new try when YouTube refuses a download (HTTP 403)
+# Audio as a site offers it that the app reads on its own (M4A through macOS's afconvert): no ffmpeg needed.
+READABLE = "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio[ext=flac]/bestaudio[ext=wav]"
+
+
+def download(url: str, target_dir: str, on_progress=None, cancel=None, on_fetch=None) -> Path:
+    """Download audio from *url* into *target_dir*, as a file audio.load reads.
+
+    *on_progress(fraction)* is called with values between 0 and 1.
+    *cancel* is a ``threading.Event``; when set the download is aborted.
+    *on_fetch(fraction)* hears about downloading ffmpeg, the first time a site needs it.
+
+    With ffmpeg (the Mac's own, or one downloaded before), the best audio, as WAV. Without it, the audio as the
+    site offers it, if the app can read that (YouTube always offers M4A); if not, ffmpeg is downloaded once, as a
+    model is, and then used.
+
+    YouTube sometimes refuses a download for a few moments (HTTP 403); it is tried again then, after
+    RETRIES seconds, before giving up.
+
+    Returns the path to the downloaded file.
+    """
+    from . import tools
+
+    target = Path(target_dir) / "audio.%(ext)s"
+    base = [
+        *_ytdlp_command(),
+        "--no-playlist",
+        "--no-warnings",
+        "--newline",              # one progress line per update
+        "-o", str(target),
+    ]
+
+    def converted():
+        where = tools.location()
+        return [*base, *(["--ffmpeg-location", where] if where else []),
+                "-x",                     # extract audio only
+                "--audio-format", "wav",  # convert to WAV (readable by soundfile)
+                "--audio-quality", "0",   # best quality
+                "--", url]
+
+    if tools.available():
+        _tries(converted(), target_dir, on_progress, cancel)
+    else:
+        try:
+            _tries([*base, "-f", READABLE, "--", url], target_dir, on_progress, cancel)
+        except DownloadError as problem:
+            if "Requested format is not available" not in str(problem):
+                raise
+            log.info("This site offers no audio the app reads on its own: fetching ffmpeg")
+            tools.fetch(on_fetch)
+            _tries(converted(), target_dir, on_progress, cancel)
 
     # Find the output file (yt-dlp may have changed the extension).
     wavs = list(Path(target_dir).glob("audio.*"))

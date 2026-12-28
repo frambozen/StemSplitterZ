@@ -150,9 +150,15 @@ class Studio:
                 raise engine.Cancelled
             job["progress"] = round(float(fraction) * 0.1, 4)  # download is 0–10%
 
+        def on_fetch(fraction):  # the first time a site's audio needs ffmpeg
+            if job["_cancel"].is_set():
+                raise engine.Cancelled
+            job.update(stage="ffmpeg", progress=round(float(fraction), 4))
+
         audio_path = ytdlp.download(
             job["_url"], job["_tmpdir"],
-            on_progress=on_progress, cancel=job["_cancel"])
+            on_progress=on_progress, cancel=job["_cancel"], on_fetch=on_fetch)
+        job["stage"] = "downloading"
         job["_source"] = audio_path
         job["_keep"] = False  # temp file, delete after split
         self._process(job)
