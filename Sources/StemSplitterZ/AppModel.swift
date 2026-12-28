@@ -382,7 +382,7 @@ final class AppModel: ObservableObject {
     private func rebuild() -> Bool {
         guard song != nil, files.count == 8 else { return false }
         let spoken = line.cues.compactMap { cue in voices[voiceKey(cue)].map { (cue.t, $0) } }
-        if !player.use(files: files, speed: practice.speed, line: line, voices: spoken, loop: loop, family: family) {
+        if !player.use(files: files, speed: practice.speed, line: shownLine, voices: spoken, loop: loop, family: family) {
             if !preview && screen != .splitting { problem = message(Helper.Failure(code: "not_found")) }
             return false
         }
@@ -1263,7 +1263,26 @@ final class AppModel: ObservableObject {
         var until: Int
     }
 
-    @Published var tempoPoint: TempoPoint?
+    @Published var tempoPoint: TempoPoint? { didSet { if tempoPoint != oldValue { previewClick() } } }
+    private var clickPreview: Task<Void, Never>?
+
+    /// The click follows the beats being edited, so a new tempo can be heard before it is set: a moment after
+    /// the last change, not at every keystroke or step of a drag.
+    private func previewClick() {
+        clickPreview?.cancel()
+        clickPreview = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            rebuild()
+        }
+    }
+
+    /// A new tempo for bars `from` to `to`, as typed in Fix the beat: shown and heard as Option-clicking the
+    /// metronome track does. The numbers are kept as typed (a bar number half typed is still a number).
+    func setTempoPoint(from: Int, to: Int, bpm: Int) {
+        guard !preview, line.beats.count > line.perBar else { return }
+        tempoPoint = TempoPoint(bar: from, t: barTime(min(max(1, from), lastBar)), bpm: bpm, until: to)
+    }
 
     /// A new tempo from the bar line nearest `time`: at first the tempo there, up to the next tempo mark.
     func makeTempoPoint(at time: Double) {
