@@ -21,6 +21,10 @@ jobs:
       - name: App starts and its helper answers
         run: |
           open "$HOME/Applications/StemSplitterZ.app"
-          sleep 15
+          # The app, and the helper it starts ("python -m stemsplitterz helper", in lower case).
+          for i in $(seq 30); do
+            pgrep -f "MacOS/StemSplitterZ" >/dev/null && pgrep -f "stemsplitterz helper" >/dev/null && break
+            sleep 1
+          done
           cat "$HOME/Library/Logs/StemSplitterZ.log" || true
-          pgrep -f "MacOS/StemSplitterZ" && pgrep -f "StemSplitterZ helper"
+          pgrep -fl "MacOS/StemSplitterZ" && pgrep -fl "stemsplitterz helper"
