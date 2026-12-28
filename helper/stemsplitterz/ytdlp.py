@@ -152,11 +152,12 @@ def download(url: str, target_dir: str, on_progress=None, cancel=None, on_fetch=
 
     *on_progress(fraction)* is called with values between 0 and 1.
     *cancel* is a ``threading.Event``; when set the download is aborted.
-    *on_fetch(fraction)* hears about downloading ffmpeg, the first time a site needs it.
+    *on_fetch(fraction)* hears about downloading ffmpeg, the first time a song comes from a URL.
 
-    With ffmpeg (the Mac's own, or one downloaded before), the best audio, as WAV. Without it, the audio as the
-    site offers it, if the app can read that (YouTube always offers M4A); if not, ffmpeg is downloaded once, as a
-    model is, and then used.
+    Always with ffmpeg: the best audio a site has (on YouTube, Opus rather than its M4A), as WAV. The Mac's own
+    ffmpeg, or one the app downloaded once, as a model is. If that download fails (no way to GitHub, say), the
+    audio as the site offers it, if the app reads that on its own (YouTube always offers M4A), so YouTube still
+    works; other sites then need ffmpeg.
 
     YouTube sometimes refuses a download for a few moments (HTTP 403); it is tried again then, after
     RETRIES seconds, before giving up.
@@ -182,17 +183,20 @@ def download(url: str, target_dir: str, on_progress=None, cancel=None, on_fetch=
                 "--audio-quality", "0",   # best quality
                 "--", url]
 
+    if not tools.available():
+        try:
+            tools.fetch(on_fetch)
+        except audio.StemError as problem:  # a song should not wait on GitHub
+            log.warning("%s; the audio as the site offers it instead", problem)
     if tools.available():
         _tries(converted(), target_dir, on_progress, cancel)
     else:
         try:
             _tries([*base, "-f", READABLE, "--", url], target_dir, on_progress, cancel)
         except DownloadError as problem:
-            if "Requested format is not available" not in str(problem):
-                raise
-            log.info("This site offers no audio the app reads on its own: fetching ffmpeg")
-            tools.fetch(on_fetch)
-            _tries(converted(), target_dir, on_progress, cancel)
+            if "Requested format is not available" in str(problem):
+                raise DownloadError("this site's audio needs ffmpeg, which could not be downloaded") from problem
+            raise
 
     # Find the output file (yt-dlp may have changed the extension).
     wavs = list(Path(target_dir).glob("audio.*"))

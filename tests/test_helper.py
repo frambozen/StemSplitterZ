@@ -1163,9 +1163,9 @@ def test_urls_use_the_apps_own_yt_dlp_and_try_again_when_refused(tmp_path, monke
     assert isinstance(got, ytdlp.DownloadError) and "unavailable" in str(got) and tries == 1
 
 
-def test_urls_need_ffmpeg_only_when_the_site_offers_no_audio_the_app_reads(tmp_path, monkeypatch):
+def test_urls_always_use_ffmpeg_downloading_it_first(tmp_path, monkeypatch):
     import sys
-    from stemsplitterz import tools, ytdlp
+    from stemsplitterz import audio, tools, ytdlp
     # A stand-in for yt-dlp. Asked for audio as offered (-f), it gives M4A, or says no such audio exists on a site
     # that offers only Opus; asked to convert (-x), it gives WAV, and notes where it was told ffmpeg is.
     fake = tmp_path / "fake_ytdlp.py"
@@ -1181,12 +1181,14 @@ def test_urls_need_ffmpeg_only_when_the_site_offers_no_audio_the_app_reads(tmp_p
         "    where = args[args.index('--ffmpeg-location') + 1] if '--ffmpeg-location' in args else 'PATH'\n"
         "    log.write_text(where)\n"
         "    pathlib.Path(out.replace('%(ext)s', 'wav')).write_bytes(b'wav')\n")
-    state = {"mac": False, "fetched": 0}
+    state = {"mac": False, "fetched": 0, "github": True}
     monkeypatch.setattr(tools, "available", lambda: state["mac"] or state["fetched"] > 0)
     monkeypatch.setattr(tools, "location", lambda: None if state["mac"] else ("/ffmpeg/here" if state["fetched"] else None))
     heard = []
 
     def fetch(progress=None):
+        if not state["github"]:
+            raise audio.StemError("download", "ffmpeg could not be downloaded: no network")
         state["fetched"] += 1
         progress(1.0)
     monkeypatch.setattr(tools, "fetch", fetch)
@@ -1198,15 +1200,22 @@ def test_urls_need_ffmpeg_only_when_the_site_offers_no_audio_the_app_reads(tmp_p
         got = ytdlp.download("https://example.com/v", str(folder), on_fetch=heard.append)
         return got.suffix, log.read_text() if log.exists() else None
 
-    # YouTube and the like: their M4A as it is, no ffmpeg fetched.
-    assert run("m4a", "plain") == (".m4a", None) and state["fetched"] == 0
-    # A site with only Opus: ffmpeg fetched once (its progress heard), then used to make a WAV.
-    assert run("opus", "opus") == (".wav", "/ffmpeg/here") and state["fetched"] == 1 and heard == [1.0]
-    # Next time it is there already: straight to WAV, nothing fetched again.
+    # No ffmpeg on the Mac: the first song from a URL fetches it (its progress heard), then converts with it.
+    assert run("m4a", "first") == (".wav", "/ffmpeg/here") and state["fetched"] == 1 and heard == [1.0]
+    # Next time it is there already: nothing fetched again.
     assert run("opus", "again") == (".wav", "/ffmpeg/here") and state["fetched"] == 1
-    # The Mac's own ffmpeg (Homebrew, say): WAV, found on PATH.
+    # The Mac's own ffmpeg (Homebrew, say): used from PATH, nothing fetched.
     state.update(mac=True, fetched=0)
     assert run("m4a", "mac") == (".wav", "PATH") and state["fetched"] == 0
+    # GitHub out of reach: YouTube's M4A as it is, so the song still comes in...
+    state.update(mac=False, github=False)
+    assert run("m4a", "offline") == (".m4a", None)
+    # ...and a site with only Opus says plainly that it needs ffmpeg.
+    try:
+        run("opus", "offline-opus")
+        assert False, "should have failed"
+    except ytdlp.DownloadError as problem:
+        assert "needs ffmpeg" in str(problem)
 
 
 def test_ffmpeg_is_unpacked_once_fetched(tmp_path, monkeypatch):

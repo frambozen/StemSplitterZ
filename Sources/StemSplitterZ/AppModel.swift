@@ -1743,7 +1743,7 @@ final class AppModel: ObservableObject {
         case "reading": return t("Membaca lagu", "Reading the song")
         case "model": return t("Menyiapkan model", "Preparing the model")
         case "fetching": return t("Mengunduh model kualitas tinggi (sekali saja)", "Downloading the high-quality model (only once)") + " \(Int((job?.progress ?? 0) * 100))%"
-        case "ffmpeg": return t("Mengunduh ffmpeg untuk situs ini (sekali saja)", "Downloading ffmpeg for this site (only once)") + " \(Int((job?.progress ?? 0) * 100))%"
+        case "ffmpeg": return t("Mengunduh ffmpeg (sekali saja)", "Downloading ffmpeg (only once)") + " \(Int((job?.progress ?? 0) * 100))%"
         case "separating": return t("Memisahkan stem", "Splitting stems") + " \(Int((job?.progress ?? 0) * 100))%"
         case "saving": return t("Menyimpan stem, ketukan, dan akor", "Saving stems, beats and chords")
         default: return t("Membuka lagu", "Opening the song")
