@@ -1369,7 +1369,10 @@ final class AppModel: ObservableObject {
 
     static let clipShortest = 5.0, clipLongest = 20.0, clipFirst = 10.0
 
-    @Published var clip: Clip?
+    @Published var clip: Clip? { didSet { if clip != oldValue { prepareClipFile() } } }
+    /// The clip as a file to drag into TONE3000's search by audio, once it is written; nil while it is not.
+    @Published private(set) var clipFile: URL?
+    private var clipFileTask: Task<Void, Never>?
     @Published var previewingClip = false
     private var loopBeforeClip: ClosedRange<Double>?
 
@@ -1437,26 +1440,32 @@ final class AppModel: ObservableObject {
     }
 
     /// Saves the clip, as the stem was split (normal speed and key), as a 24-bit WAV.
-    func exportClip() {
+    /// Writes the clip, a moment after it last changed, as a file to drag out: mono at 48 kHz, as TONE3000's
+    /// search by audio takes it, in a folder of its own among the Mac's temporary files.
+    private func prepareClipFile() {
+        clipFileTask?.cancel()
+        if let old = clipFile { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
+        clipFile = nil
         guard let clip, let song else { return }
-        stopClipPreview()
-        func time(_ seconds: Double) -> String {
-            let whole = Int(seconds.rounded())
-            return "\(whole / 60)m\(String(format: "%02d", whole % 60))s"
-        }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.wav]
-        panel.directoryURL = URL(fileURLWithPath: song.folder)
-        panel.nameFieldStringValue = "\(song.song) – \(name(clip.stem)) \(time(clip.start))–\(time(clip.end)).wav"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task {
-            do {
-                let saved: String = try await helper.ask(
-                    "export_clip", ["song": song.song, "stem": clip.stem.code, "start": clip.start, "end": clip.end, "path": url.path])
-                note = t("Klip disimpan di ", "Clip saved to ") + saved
-            } catch {
-                problem = message(error)
+        clipFileTask = Task {
+            try? await Task.sleep(nanoseconds: 300_000_000) // not at every step of a drag
+            guard !Task.isCancelled else { return }
+            func time(_ seconds: Double) -> String {
+                let whole = Int(seconds.rounded())
+                return "\(whole / 60)m\(String(format: "%02d", whole % 60))s"
             }
+            // A folder for each one: a clip moved by less than a second has the same name as the one before it.
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("StemSplitterZ clips", isDirectory: true).appendingPathComponent(UUID().uuidString)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let name = "\(song.song) – \(self.name(clip.stem)) \(time(clip.start))–\(time(clip.end)).wav"
+            let params: [String: Any] = ["song": song.song, "stem": clip.stem.code, "start": clip.start, "end": clip.end,
+                                         "path": folder.appendingPathComponent(name).path, "search": true]
+            guard let path: String = try? await helper.ask("export_clip", params), !Task.isCancelled, self.clip == clip else {
+                try? FileManager.default.removeItem(at: folder) // the clip moved on while it was written
+                return
+            }
+            clipFile = URL(fileURLWithPath: path)
         }
     }
 

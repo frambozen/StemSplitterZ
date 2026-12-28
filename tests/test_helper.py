@@ -728,6 +728,10 @@ def test_tone_clip_export(app, tmp_path):
     assert rate == RATE and info.subtype == "PCM_24" and info.channels == 2 and abs(len(clip) - 10 * RATE) <= 1
     assert np.abs(clip - guitar[4 * RATE:4 * RATE + len(clip)]).max() < 1e-4  # the stem itself, from 0:04
     assert not list(target.parent.glob(".*.part.wav"))
+    # For an audio search (dragged to TONE3000): mono at 48 kHz, still 24-bit and 10 s long.
+    found = app.ask("export_clip", song="Clip", stem="guitar", start=4.0, end=14.0, path=str(target), search=True)
+    info = sf.info(found)
+    assert info.samplerate == 48000 and info.channels == 1 and info.subtype == "PCM_24" and abs(info.duration - 10) < 0.01
     ask = lambda **k: app.ask("export_clip", song="Clip", **{"stem": "guitar", "start": 4.0, "end": 14.0, "path": str(target), **k})
     assert ask(end=7.0) == {"error": "bad_request"}  # shorter than 5 s
     assert ask(end=30.0) == {"error": "bad_request"}  # longer than 20 s

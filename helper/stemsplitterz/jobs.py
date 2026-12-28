@@ -20,13 +20,14 @@ from .practice import Practice
 log = logging.getLogger("stemsplitterz")
 META = ".stemsplitterz.json"
 WAVE_RATE = 50  # detailed waveform peaks per second
-TIMELINE = ".ssz-timeline.json"
+TIMELINE = ".ssz-timeline.json"  # beats, chords and cues, editable
 GUITAR = ".ssz-guitar.json"  # how the guitar stem split into lead and rhythm
 VOICES = ".ssz-voices"  # cue names recorded in the user's own voice
 TABS = ".ssz-tabs.json"  # tabs by stem, as transcribed and then corrected
 VOICE_NAME = re.compile(r"^[0-9a-f]{24}\.wav$")
 VOICE_SECONDS = 6
-CLIP_SHORTEST, CLIP_LONGEST = 5.0, 20.0  # seconds a tone clip may last  # beats, chords and cues, editable
+CLIP_SHORTEST, CLIP_LONGEST = 5.0, 20.0  # seconds a tone clip may last
+SEARCH_RATE = 48000  # a tone clip for an audio search: mono at this rate
 
 
 def safe_name(name: str) -> str:
@@ -561,9 +562,10 @@ class Studio:
         _, notes = tabs.check(old, self._tab_strings(stem))
         return self._write_tab(folder, stem, tuning, tabs.retune(notes, tabs.TUNINGS[old["tuning_name"]], tabs.TUNINGS[tuning]))
 
-    def export_clip(self, song: str, stem: str, start: float, end: float, path: str) -> str:
+    def export_clip(self, song: str, stem: str, start: float, end: float, path: str, search: bool = False) -> str:
         """A few seconds of one stem, as it was split (normal speed and key), as a 24-bit WAV at `path`:
-        a tone clip, for instance to search for the closest amp captures."""
+        a tone clip, for instance to search for the closest amp captures. For an audio search (`search`),
+        mono at 48 kHz, as TONE3000's search by audio takes it."""
         folder = self.folder(song)
         if stem not in ALL_STEMS or not (folder / f"{stem}.wav").is_file():
             raise KeyError(stem)
@@ -577,8 +579,12 @@ class Studio:
             raise ValueError(f"a clip lasts {CLIP_SHORTEST:g} to {CLIP_LONGEST:g} seconds, inside the song")
         a, b = int(start * info.samplerate), min(info.frames, int(round(end * info.samplerate)))
         data = sf.read(str(folder / f"{stem}.wav"), dtype="float32", always_2d=True, start=a, stop=b)[0]
+        rate = info.samplerate
+        if search:
+            import soxr
+            data, rate = soxr.resample(data.mean(1), rate, SEARCH_RATE), SEARCH_RATE
         part = target.with_name(f".{target.stem}.part.wav")
-        sf.write(str(part), np.clip(data, -1, 1), info.samplerate, subtype="PCM_24")
+        sf.write(str(part), np.clip(data, -1, 1), rate, subtype="PCM_24")
         part.replace(target)
         return str(target)
 

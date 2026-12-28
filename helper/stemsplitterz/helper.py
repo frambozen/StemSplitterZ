@@ -80,8 +80,8 @@ class Helper:
     def guitar_status(self, song):
         return self.studio.guitar_status(song)
 
-    def export_clip(self, song, stem, start, end, path):
-        return self.studio.export_clip(song, stem, start, end, path)
+    def export_clip(self, song, stem, start, end, path, search=False):
+        return self.studio.export_clip(song, stem, start, end, path, search)
 
     def split_kick(self, song):
         return self.studio.split_kick(song)

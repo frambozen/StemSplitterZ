@@ -283,7 +283,7 @@ struct TempoPointMarker: View {
 
     /// A drag that reports the stretch as it was when the drag began, and how far it has gone, in points.
     private func drag(_ change: @escaping (AppModel.TempoPoint, Double) -> Void) -> some Gesture {
-        DragGesture(minimumDistance: 2)
+        DragGesture(minimumDistance: 2, coordinateSpace: .global) // the block moves as it is dragged: measure from the window
             .onChanged { motion in
                 let start = before ?? point
                 before = start
@@ -389,12 +389,27 @@ struct ClipBar: View {
             Text(String(format: "%.1f s", clip.length)).monospacedDigit().foregroundStyle(.secondary)
             Button { model.toggleClipPreview() } label: { Image(systemName: model.previewingClip ? "stop.fill" : "play.fill") }
             .help(model.t("Dengarkan klip ini saja (Spasi)", "Hear this clip alone (Space)"))
-            Button { model.exportClip() } label: { Image(systemName: "square.and.arrow.down") }
-            .help(model.t("Simpan klip sebagai WAV", "Save the clip as a WAV"))
+            DragToSearch()
             Button { model.removeClip() } label: { Image(systemName: "xmark") }
                 .help(model.t("Hapus klip (Esc)", "Remove the clip (Esc)"))
         }
         .controlSize(.small)
+    }
+}
+
+/// The tone clip, to drag onto Audio in TONE3000's search box: it searches for the amp captures that sound
+/// most like it. Faint until the clip's file is written, a moment after the clip last changed.
+struct DragToSearch: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Label(model.t("Seret ke TONE3000", "Drag to TONE3000"), systemImage: "hand.point.up.left")
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.6)))
+            .opacity(model.clipFile == nil ? 0.4 : 1)
+            .onDrag { model.clipFile.flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider() }
+            .help(model.t("Seret klip ini ke Audio di kotak pencarian TONE3000 untuk mencari capture amp yang paling mirip",
+                          "Drag this clip onto Audio in TONE3000's search box to find the amp captures that sound most like it"))
     }
 }
 
@@ -439,7 +454,7 @@ struct ClipBlock: View {
 
     /// A drag that reports the clip as it was when the drag began, and how far it has gone, in points.
     private func drag(_ change: @escaping (AppModel.Clip, Double) -> Void) -> some Gesture {
-        DragGesture(minimumDistance: 2)
+        DragGesture(minimumDistance: 2, coordinateSpace: .global) // the block moves as it is dragged: measure from the window
             .onChanged { motion in
                 let start = before ?? clip
                 before = start

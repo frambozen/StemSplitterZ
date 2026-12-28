@@ -16,7 +16,7 @@ A native Mac app that splits a song into stems (drums, bass, vocals, guitar, pia
 - **Chords** as a chart with guitar shapes, and **key and scale**: the pentatonic, the relative key and where the root is on the neck.
 - **Tab** for guitar and bass, transcribed from the stem and editable, or found online.
 - **Practice**: speed from 50 to 125% and key ±6 semitones, loops, and cues in a recorded or spoken voice.
-- **Tone clips** of a stem, saved as WAV, for finding a matching amp capture.
+- **Tone clips** of a stem, dragged straight into TONE3000's search by audio to find a matching amp capture.
 - **On stage**: an output per stem, the click and cues to their own outputs, and a mix saved with a channel per output.
 
 ## Install
@@ -91,7 +91,11 @@ Checked against tabs players verified by playing them: on two openings (Lapang D
 
 ## Tone clips
 
-Option-click a stem's track to put a 10-second clip there; drag it to move it, drag its edges to make it 5-20 seconds long. Space plays the clip on a loop, its stem alone with no click or cues; the export button saves it, as the stem was split, as a 24-bit WAV. A clip of the lead or rhythm guitar is what an amp-capture search by audio (such as TONE3000's) takes. It is not a NAM capture itself, which needs the dry guitar that a recording does not have.
+https://github.com/user-attachments/assets/d96b1466-3fca-4ad0-b146-02acd0bd0e8b
+
+*A tone clip of the lead guitar dragged into TONE3000's search by audio, which lists the closest amp captures.*
+
+Option-click a stem's track to put a 10-second clip there; drag it to move it, drag its edges to make it 5-20 seconds long. Space plays the clip on a loop, its stem alone with no click or cues. **Drag to TONE3000** on the line under the clip drags it onto Audio in TONE3000's search box (in its app or plugin), which finds the amp captures that sound most like it: a moment after the clip last changed, it is ready as a mono, 48 kHz, 24-bit WAV among the Mac's temporary files, so nothing is saved in your folders. A clip of the lead or rhythm guitar is what such a search takes; TONE3000 says its first match is right less often for guitar split from a full mix than for a clean recording, so audition a few. It is not a NAM capture itself, which needs the dry guitar that a recording does not have.
 
 ## On stage
 
