@@ -1142,6 +1142,9 @@ def test_urls_use_the_apps_own_yt_dlp_and_try_again_when_refused(tmp_path, monke
         "out = args[args.index('-o') + 1].replace('%(ext)s', 'wav')\n"
         "pathlib.Path(out).write_bytes(b'RIFF')\n")
     monkeypatch.setattr(ytdlp, "RETRIES", (0.01, 0.01))
+    from stemsplitterz import tools
+    monkeypatch.setattr(tools, "available", lambda: True)  # this test is about retries, with ffmpeg at hand
+    monkeypatch.setattr(tools, "location", lambda: None)
 
     def run(refusals):
         tries, folder = tmp_path / f"tries-{refusals}", tmp_path / f"out-{refusals}"
@@ -1158,3 +1161,67 @@ def test_urls_use_the_apps_own_yt_dlp_and_try_again_when_refused(tmp_path, monke
     assert isinstance(got, ytdlp.DownloadError) and "403" in str(got) and tries == 3
     got, tries = run("gone")  # any other failure is not tried again
     assert isinstance(got, ytdlp.DownloadError) and "unavailable" in str(got) and tries == 1
+
+
+def test_urls_need_ffmpeg_only_when_the_site_offers_no_audio_the_app_reads(tmp_path, monkeypatch):
+    import sys
+    from stemsplitterz import tools, ytdlp
+    # A stand-in for yt-dlp. Asked for audio as offered (-f), it gives M4A, or says no such audio exists on a site
+    # that offers only Opus; asked to convert (-x), it gives WAV, and notes where it was told ffmpeg is.
+    fake = tmp_path / "fake_ytdlp.py"
+    fake.write_text(
+        "import sys, pathlib\n"
+        "site, log, args = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3:]\n"
+        "out = args[args.index('-o') + 1]\n"
+        "if '-f' in args:\n"
+        "    if site == 'opus':\n"
+        "        print('ERROR: [x] abc: Requested format is not available. Use --list-formats'); sys.exit(1)\n"
+        "    pathlib.Path(out.replace('%(ext)s', 'm4a')).write_bytes(b'm4a')\n"
+        "else:\n"
+        "    where = args[args.index('--ffmpeg-location') + 1] if '--ffmpeg-location' in args else 'PATH'\n"
+        "    log.write_text(where)\n"
+        "    pathlib.Path(out.replace('%(ext)s', 'wav')).write_bytes(b'wav')\n")
+    state = {"mac": False, "fetched": 0}
+    monkeypatch.setattr(tools, "available", lambda: state["mac"] or state["fetched"] > 0)
+    monkeypatch.setattr(tools, "location", lambda: None if state["mac"] else ("/ffmpeg/here" if state["fetched"] else None))
+    heard = []
+
+    def fetch(progress=None):
+        state["fetched"] += 1
+        progress(1.0)
+    monkeypatch.setattr(tools, "fetch", fetch)
+
+    def run(site, name):
+        folder, log = tmp_path / name, tmp_path / f"{name}.log"
+        folder.mkdir()
+        monkeypatch.setattr(ytdlp, "_ytdlp_command", lambda: [sys.executable, str(fake), site, str(log)])
+        got = ytdlp.download("https://example.com/v", str(folder), on_fetch=heard.append)
+        return got.suffix, log.read_text() if log.exists() else None
+
+    # YouTube and the like: their M4A as it is, no ffmpeg fetched.
+    assert run("m4a", "plain") == (".m4a", None) and state["fetched"] == 0
+    # A site with only Opus: ffmpeg fetched once (its progress heard), then used to make a WAV.
+    assert run("opus", "opus") == (".wav", "/ffmpeg/here") and state["fetched"] == 1 and heard == [1.0]
+    # Next time it is there already: straight to WAV, nothing fetched again.
+    assert run("opus", "again") == (".wav", "/ffmpeg/here") and state["fetched"] == 1
+    # The Mac's own ffmpeg (Homebrew, say): WAV, found on PATH.
+    state.update(mac=True, fetched=0)
+    assert run("m4a", "mac") == (".wav", "PATH") and state["fetched"] == 0
+
+
+def test_ffmpeg_is_unpacked_once_fetched(tmp_path, monkeypatch):
+    import gzip
+    from stemsplitterz import engine, tools
+    monkeypatch.setattr(tools, "FFMPEG_DIR", tmp_path / "ffmpeg")
+
+    def fake_fetch(folder, url, files, checked, progress=None, label=""):
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in files:
+            with gzip.open(folder / name, "wb") as out:
+                out.write(b"#!/bin/sh\necho " + name.split("-")[0].encode() + b"\n")
+        checked.touch()
+    monkeypatch.setattr(engine, "fetch", fake_fetch)
+    assert not tools.own_ready()
+    tools.fetch()
+    assert tools.own_ready() and sorted(p.name for p in (tmp_path / "ffmpeg").iterdir()) == ["ffmpeg", "ffprobe"]
+    assert subprocess.run([str(tmp_path / "ffmpeg" / "ffprobe")], capture_output=True, text=True).stdout.strip() == "ffprobe"

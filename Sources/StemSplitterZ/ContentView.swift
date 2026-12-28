@@ -196,7 +196,7 @@ struct SplittingView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(model.jobName).font(.largeTitle.weight(.semibold)).lineLimit(2)
             Text(model.stageText).font(.title3).monospacedDigit()
-            if model.job?.stage == "separating" || model.job?.stage == "downloading" {
+            if ["separating", "downloading", "fetching", "ffmpeg"].contains(model.job?.stage ?? "") { // with a percentage
                 ProgressView(value: model.job?.progress ?? 0)
             } else {
                 ProgressView().progressViewStyle(.linear)

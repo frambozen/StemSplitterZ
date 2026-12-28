@@ -8,8 +8,8 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
 2. Open StemSplitterZ. The first time, macOS says it can't verify the app, because it isn't signed with
    a paid Apple Developer ID: click **Done**, open **System Settings › Privacy & Security**, scroll down,
    click **Open Anyway** next to StemSplitterZ and confirm. After that it opens normally.
-3. The first split downloads the standard model (about 105 MB). To add songs from a URL, also install
-   ffmpeg: `brew install ffmpeg`.
+3. The first split downloads the standard model (about 105 MB). Songs from a URL need nothing more: for the
+   few sites whose audio needs converting, the app downloads ffmpeg once, the same way.
 
 Intel Macs: install from the source code — see the README.
 
