@@ -21,6 +21,16 @@ A native Mac app that splits a song into stems (drums, bass, vocals, guitar, pia
 
 ## Install
 
+### The easy way: a DMG (Apple silicon)
+
+1. Download `StemSplitterZ-<version>.dmg` from the [Releases](../../releases) page.
+2. Open it and drag **StemSplitterZ** onto **Applications**.
+3. Open StemSplitterZ. The first time, macOS says it cannot verify the app, because it is not signed with a paid Apple Developer ID: click **Done**, open **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to StemSplitterZ, then confirm. After that it opens normally.
+
+Everything it needs is inside (its own Python and splitting engine), except the models: the standard one (about 105 MB) is downloaded the first time you split a song, and the optional ones the first time you choose them. To add songs from a URL you also need ffmpeg (`brew install ffmpeg`). Intel Macs use the steps below.
+
+### From the source code
+
 You need macOS 14 or later, Apple's developer tools (`xcode-select --install`, or Xcode), Python 3.12 (`brew install python@3.12`) and about 3 GB of space. To add songs from a URL you also need ffmpeg (`brew install ffmpeg`).
 
 ```bash

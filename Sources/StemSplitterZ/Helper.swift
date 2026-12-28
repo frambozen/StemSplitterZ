@@ -19,7 +19,15 @@ final class Helper: @unchecked Sendable {
         .appendingPathComponent("Library/Application Support/StemSplitterZ")
     static let log = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/StemSplitterZ.log")
-    static let python = support.appendingPathComponent("venv/bin/python")
+    /// The Python that runs the helper: the app's own, in a copy from the DMG (packaging/build-dmg.sh),
+    /// or the one install.sh set up.
+    static let python: URL = {
+        if let inside = Bundle.main.resourceURL?.appendingPathComponent("python/bin/python3"),
+           FileManager.default.isExecutableFile(atPath: inside.path) {
+            return inside
+        }
+        return support.appendingPathComponent("venv/bin/python")
+    }()
 
     private let process = Process()
     private let input = Pipe()
