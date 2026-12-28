@@ -1,6 +1,6 @@
 name: DMG
 # The app with its own Python and splitting engine inside, as a DMG anyone with an Apple silicon Mac can open.
-# Each run keeps the DMG as a download on the run's page; a tag like v1.2.0 also puts it on a release.
+# Each run keeps the DMG as a download on the run's page; a tag like v1.0.0 also puts it on a draft release.
 on:
   push:
     branches: [dmg-build]
@@ -35,5 +35,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes
+          # A draft, so the notes can be read and edited before anyone sees it; Publish makes it public.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --draft --generate-notes --title "StemSplitterZ ${GITHUB_REF_NAME#v}"
           gh release upload "$GITHUB_REF_NAME" .build/dmg/StemSplitterZ-*.dmg --clobber
