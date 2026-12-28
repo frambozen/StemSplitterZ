@@ -66,7 +66,17 @@ final class AppModel: ObservableObject {
     @Published var readyCells: [Bool] = []
     @Published var cellSeconds = 10.0
 
-    @Published var song: Song?
+    @Published var song: Song? {
+        didSet {
+            // A tone clip or a new tempo not yet set belongs to the song it was made on, however another one comes in.
+            if song?.song != oldValue?.song {
+                previewingClip = false
+                loopBeforeClip = nil
+                clip = nil
+                tempoPoint = nil
+            }
+        }
+    }
     @Published var wave: Wave?
     @Published var line = Line()
     /// How many times closer than the whole song the tracks are, and where they start.
@@ -342,9 +352,6 @@ final class AppModel: ObservableObject {
         flushTab()
         player.pause()
         practiceTask?.cancel()
-        previewingClip = false
-        clip = nil
-        tempoPoint = nil
         family += 1 // its own, so the kick, once split off, can take over with no gap
         self.song = song
         self.line = line
