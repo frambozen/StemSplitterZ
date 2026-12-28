@@ -150,7 +150,7 @@ class Studio:
                 raise engine.Cancelled
             job["progress"] = round(float(fraction) * 0.1, 4)  # download is 0–10%
 
-        def on_fetch(fraction):  # the first time a site's audio needs ffmpeg
+        def on_fetch(fraction):  # the first song from a URL, without ffmpeg on the Mac
             if job["_cancel"].is_set():
                 raise engine.Cancelled
             job.update(stage="ffmpeg", progress=round(float(fraction), 4))

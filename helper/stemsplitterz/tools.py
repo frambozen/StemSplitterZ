@@ -1,7 +1,6 @@
-"""ffmpeg, for the songs from a URL whose audio the app cannot read on its own (most sites offer M4A or MP3, which
-it can; some offer only Opus, WebM or video). The one on the Mac if there is one; otherwise downloaded once, the
-first time it is needed, as the models are: a pinned build, checked by hash, kept with the models. Not inside the
-app, so the DMG does not carry it.
+"""ffmpeg, which turns a site's best audio into WAV for songs from a URL. The one on the Mac if there is one;
+otherwise downloaded once, the first time a song comes from a URL, as the models are: a pinned build, checked by
+hash, kept with the models. Not inside the app, so the DMG does not carry it.
 """
 import gzip
 import os
