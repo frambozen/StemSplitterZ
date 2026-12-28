@@ -175,7 +175,7 @@ cd helper && "$PY" -m stemsplitterz selftest          # the real model on a synt
 - Chords: on 12 generated test songs, root and major/minor were right 93% of the time on average, and 56% on the one with distorted power chords. Expect less on real recordings.
 - Tempo marks may fall a few bars from where a transcriber puts them, and a sudden change where neither drums nor bass play may be missed. A slow, free ending after a double-time part (Black Parade's last bars, at 86) stays in the fast count. For songs split before this, **Detect again** finds the slowdown at the end, a drumless intro's beats and double-time parts.
 - Hand percussion (congas, shakers) cannot be split off; it stays with the drums.
-- A URL download fails if the network or a DNS filter blocks the site's media servers (for YouTube, `googlevideo.com`); the log says why.
+- A URL download fails if the network or a DNS filter blocks the site's media servers (for YouTube, `googlevideo.com`); the log says why. YouTube also refuses a download now and then for a few moments (HTTP 403): StemSplitterZ tries twice more, after 3 and 8 seconds, before giving up; if it still fails, try again a little later.
 - The app is signed only for this Mac. Sharing a ready-made copy needs an Apple Developer ID.
 
 ## Roadmap

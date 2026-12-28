@@ -1121,3 +1121,40 @@ def test_the_key_its_scale_and_where_its_root_is():
     fixed = timeline.edit(line, "set_key", root=2, mode="major", key=2)
     assert fixed["key"] == {"root": 0, "mode": "major"}
     assert timeline.view({**line, "key": None})["scale"] is None
+
+
+def test_urls_use_the_apps_own_yt_dlp_and_try_again_when_refused(tmp_path, monkeypatch):
+    import sys
+    from stemsplitterz import ytdlp
+    # The helper's own Python has yt-dlp (the DMG's, or install.sh's): it is the one used, not one on PATH.
+    assert ytdlp._ytdlp_command() == [sys.executable, "-m", "yt_dlp"]
+    # A stand-in for yt-dlp: refused (HTTP 403) the first `refusals` times, then the audio.
+    fake = tmp_path / "fake_ytdlp.py"
+    fake.write_text(
+        "import sys, pathlib\n"
+        "tries = pathlib.Path(sys.argv[1]); refusals = sys.argv[2]; args = sys.argv[3:]\n"
+        "n = int(tries.read_text()) + 1 if tries.exists() else 1\n"
+        "tries.write_text(str(n))\n"
+        "if sys.argv[2] == 'gone':\n"
+        "    print('ERROR: [youtube] abc: Video unavailable'); sys.exit(1)\n"
+        "if n <= int(refusals):\n"
+        "    print('ERROR: unable to download video data: HTTP Error 403: Forbidden'); sys.exit(1)\n"
+        "out = args[args.index('-o') + 1].replace('%(ext)s', 'wav')\n"
+        "pathlib.Path(out).write_bytes(b'RIFF')\n")
+    monkeypatch.setattr(ytdlp, "RETRIES", (0.01, 0.01))
+
+    def run(refusals):
+        tries, folder = tmp_path / f"tries-{refusals}", tmp_path / f"out-{refusals}"
+        folder.mkdir()
+        monkeypatch.setattr(ytdlp, "_ytdlp_command", lambda: [sys.executable, str(fake), str(tries), str(refusals)])
+        try:
+            return ytdlp.download("https://example.com/v", str(folder)), int(tries.read_text())
+        except ytdlp.DownloadError as e:
+            return e, int(tries.read_text())
+
+    got, tries = run(2)  # refused twice, then it works
+    assert isinstance(got, Path) and got.name == "audio.wav" and tries == 3
+    got, tries = run(5)  # still refused after the last try
+    assert isinstance(got, ytdlp.DownloadError) and "403" in str(got) and tries == 3
+    got, tries = run("gone")  # any other failure is not tried again
+    assert isinstance(got, ytdlp.DownloadError) and "unavailable" in str(got) and tries == 1

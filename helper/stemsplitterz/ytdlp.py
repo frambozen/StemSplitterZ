@@ -4,12 +4,14 @@ yt-dlp runs as a subprocess: the helper never imports it, so the app does not
 load yt-dlp's 20 MB of Python at startup, and version changes in yt-dlp cannot
 break the helper itself.
 """
+import importlib.util
 import json
 import logging
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -33,15 +35,18 @@ class DownloadError(audio.StemError):
         super().__init__("download", detail)
 
 
-def _ytdlp_path() -> str:
-    """Return the path to the yt-dlp binary, or raise if it is missing."""
-    path = shutil.which("yt-dlp")
-    if path:
-        return path
-    # Also check the app's own venv, where requirements.txt is installed.
+def _ytdlp_command() -> list:
+    """How to run yt-dlp: with the helper's own Python first (the one inside the app from the DMG, or
+    install.sh's), which has the yt-dlp requirements.txt installed and keeps it up to date with the app;
+    then install.sh's, then one installed on its own (an old one there must not win over the app's)."""
+    if importlib.util.find_spec("yt_dlp") is not None:  # found, not imported
+        return [sys.executable, "-m", "yt_dlp"]
     venv_bin = paths.SUPPORT / "venv" / "bin" / "yt-dlp"
     if venv_bin.is_file() and os.access(venv_bin, os.X_OK):
-        return str(venv_bin)
+        return [str(venv_bin)]
+    path = shutil.which("yt-dlp")
+    if path:
+        return [path]
     raise DownloadError("yt-dlp is not installed")
 
 
@@ -58,8 +63,7 @@ def probe(url: str) -> dict:
 
     Returns {"title": str, "duration": float | None}.
     """
-    ytdlp = _ytdlp_path()
-    cmd = [ytdlp, "--no-download", "--print", '{"title":%(title)j,"duration":%(duration)j}',
+    cmd = [*_ytdlp_command(), "--no-download", "--print", '{"title":%(title)j,"duration":%(duration)j}',
            "--no-playlist", "--no-warnings", "--", url]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -80,29 +84,8 @@ def probe(url: str) -> dict:
     return {"title": info.get("title") or "download", "duration": duration}
 
 
-def download(url: str, target_dir: str, on_progress=None, cancel=None) -> Path:
-    """Download audio from *url* as a WAV file inside *target_dir*.
-
-    *on_progress(fraction)* is called with values between 0 and 1.
-    *cancel* is a ``threading.Event``; when set the download is aborted.
-
-    Returns the path to the downloaded WAV file.
-    """
-    ytdlp = _ytdlp_path()
-    target = Path(target_dir) / "audio.%(ext)s"
-
-    cmd = [
-        ytdlp,
-        "--no-playlist",
-        "--no-warnings",
-        "--newline",              # one progress line per update
-        "-x",                     # extract audio only
-        "--audio-format", "wav",  # convert to WAV (readable by soundfile)
-        "--audio-quality", "0",   # best quality
-        "-o", str(target),
-        "--", url,
-    ]
-
+def _run(cmd, on_progress, cancel):
+    """One run of yt-dlp: (exit code, the last lines it printed, to explain a failure)."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, bufsize=1)
 
@@ -136,12 +119,51 @@ def download(url: str, target_dir: str, on_progress=None, cancel=None) -> Path:
         proc.wait()
         raise
 
-    if cancel is not None and cancel.is_set():
-        from .engine import Cancelled
-        raise Cancelled
+    return proc.returncode, tail
 
-    if proc.returncode != 0:
-        raise DownloadError(" | ".join(tail) or "yt-dlp exited with an error")
+
+RETRIES = (3, 8)  # seconds to wait before each new try when YouTube refuses a download (HTTP 403)
+
+
+def download(url: str, target_dir: str, on_progress=None, cancel=None) -> Path:
+    """Download audio from *url* as a WAV file inside *target_dir*.
+
+    *on_progress(fraction)* is called with values between 0 and 1.
+    *cancel* is a ``threading.Event``; when set the download is aborted.
+
+    YouTube sometimes refuses a download for a few moments (HTTP 403); it is tried again then, after
+    RETRIES seconds, before giving up.
+
+    Returns the path to the downloaded WAV file.
+    """
+    target = Path(target_dir) / "audio.%(ext)s"
+    cmd = [
+        *_ytdlp_command(),
+        "--no-playlist",
+        "--no-warnings",
+        "--newline",              # one progress line per update
+        "-x",                     # extract audio only
+        "--audio-format", "wav",  # convert to WAV (readable by soundfile)
+        "--audio-quality", "0",   # best quality
+        "-o", str(target),
+        "--", url,
+    ]
+    for wait in (*RETRIES, None):
+        code, tail = _run(cmd, on_progress, cancel)
+        if cancel is not None and cancel.is_set():
+            from .engine import Cancelled
+            raise Cancelled
+        if code == 0:
+            break
+        refused = any(re.search(r"HTTP Error 403|403 Forbidden", line) for line in tail)
+        if not refused or wait is None:
+            raise DownloadError(" | ".join(tail) or "yt-dlp exited with an error")
+        log.info("Download refused (HTTP 403); trying again in %d s", wait)
+        for left in Path(target_dir).glob("audio.*"):  # a part from the try that failed
+            left.unlink(missing_ok=True)
+        if (cancel or threading.Event()).wait(wait):  # cancelled while waiting
+            from .engine import Cancelled
+            raise Cancelled
 
     # Find the output file (yt-dlp may have changed the extension).
     wavs = list(Path(target_dir).glob("audio.*"))
