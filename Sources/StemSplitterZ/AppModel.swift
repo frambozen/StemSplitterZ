@@ -277,7 +277,7 @@ final class AppModel: ObservableObject {
             screen = .mixer
         }
         let done = Int((job?.progress ?? 0) * 100)
-        note = t("Bagian lain masih diStemSplitterZ… \(done)%. Ketukan, akor, tempo, dan nada menyusul.",
+        note = t("Bagian lain masih dipisahkan… \(done)%. Ketukan, akor, tempo, dan nada menyusul.",
                  "Still splitting the rest… \(done)%. Beats, chords, speed and key come after.")
     }
 
@@ -293,7 +293,7 @@ final class AppModel: ObservableObject {
         readyCells = []
         rebuild()
         player.ready([], cell: cellSeconds)
-        note = t("Selesai. Keenam stem ada di ", "Finished. All six stems are in ") + song.folder
+        note = t("Selesai. Stem-stemnya ada di ", "Finished. The stems are in ") + song.folder
         loadVoices()
         loadWave(name)
         loadTabs(name)
@@ -364,7 +364,7 @@ final class AppModel: ObservableObject {
         resetMixer()
         player.seek(0)
         rebuild()
-        note = t("Keenam stem ada di ", "All six stems are in ") + song.folder
+        note = t("Stem-stemnya ada di ", "The stems are in ") + song.folder
         screen = .mixer
         loadVoices()
         loadWave(name)

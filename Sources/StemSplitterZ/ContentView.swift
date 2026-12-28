@@ -53,7 +53,7 @@ struct StartView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text(model.t("StemSplitterZkan lagu menjadi enam stem", "Split a song into six stems"))
+                Text(model.t("Pisahkan lagu menjadi stem-stemnya", "Split a song into its stems"))
                     .font(.largeTitle.weight(.semibold))
                 Button { chooseSong(model) } label: { target }
                     .buttonStyle(.plain)
@@ -170,7 +170,7 @@ struct StartView: View {
 
     private var library: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(model.t("Lagu yang sudah diStemSplitterZ", "Songs you have split")).font(.headline).padding(.bottom, 6)
+            Text(model.t("Lagu yang sudah dipisahkan", "Songs you have split")).font(.headline).padding(.bottom, 6)
             ForEach(model.songs) { item in
                 Divider()
                 Button { model.open(item.song) } label: {

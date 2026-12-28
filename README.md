@@ -180,7 +180,8 @@ cd helper && "$PY" -m stemsplitterz selftest          # the real model on a synt
 
 ## Roadmap
 
-A Windows version: the helper is mostly portable; the models need PyTorch or ONNX versions instead of MLX, the playback engine a Windows audio layer, and the windows a new interface.
+1. **Intel Macs, as a DMG:** a ready-to-open DMG for Intel Macs too, splitting with PyTorch on the CPU. The High quality model, the kick and lead stems and the tabs need Apple silicon, as they do now. Intel Macs can already install from the source code.
+2. **Windows:** the helper is mostly portable; the models need PyTorch or ONNX versions instead of MLX, the playback engine a Windows audio layer, and the windows a new interface.
 
 ## Third-party components
 

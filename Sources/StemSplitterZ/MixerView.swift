@@ -846,7 +846,7 @@ struct PlaceView: View {
             Text(place).foregroundStyle(.secondary).monospacedDigit().frame(minWidth: 118, alignment: .leading)
             if pulse.waiting && pulse.playing {
                 Image(systemName: "hourglass").foregroundStyle(.secondary)
-                    .help(model.t("Menunggu bagian ini diStemSplitterZ", "Waiting for this part to be split"))
+                    .help(model.t("Menunggu bagian ini dipisahkan", "Waiting for this part to be split"))
             }
         }
     }
