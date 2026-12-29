@@ -1,6 +1,7 @@
 name: DMG
-# The app with its own Python and splitting engine inside, as a DMG anyone with an Apple silicon Mac can open.
-# Each run keeps the DMG as a download on the run's page. A tag like v1.0.0 also puts it on that tag's release:
+# The app with its own Python and splitting engine inside, as a DMG anyone can open: one for Apple silicon, one
+# for Intel Macs, each built on a Mac with that chip and checked by splitting a song with the engine inside it.
+# Each run keeps the DMGs as downloads on the run's page. A tag like v1.0.0 also puts both on that tag's release:
 # the one there is already (a draft included), or a new draft with the notes in packaging/release-notes.md.
 # Make releases by pushing a tag, not with GitHub's New release page.
 on:
@@ -9,18 +10,24 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 permissions:
-  contents: write   # to attach the DMG to a release
+  contents: write   # to attach the DMGs to a release
 jobs:
   dmg:
-    runs-on: macos-15   # Apple silicon
-    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, chip: arm64, name: apple-silicon }
+          - { runner: macos-15-intel, chip: x86_64, name: intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Build the DMG
-        run: bash packaging/build-dmg.sh
+        run: CHIP=${{ matrix.chip }} bash packaging/build-dmg.sh
       - name: The engine inside it separates a song
         run: |
-          M="$(hdiutil attach -nobrowse -readonly .build/dmg/StemSplitterZ-*.dmg | tail -1 | cut -f3-)"
+          M="$(hdiutil attach -nobrowse -readonly .build/StemSplitterZ-*-${{ matrix.name }}.dmg | tail -1 | cut -f3-)"
           APP="$M/StemSplitterZ.app"
           codesign --verify --strict "$APP"
           cd "$APP/Contents/Resources/helper"
@@ -29,27 +36,42 @@ jobs:
           cd / && hdiutil detach "$M"
       - uses: actions/upload-artifact@v4
         with:
-          name: StemSplitterZ-dmg
-          path: .build/dmg/StemSplitterZ-*.dmg
+          name: StemSplitterZ-${{ matrix.name }}
+          path: .build/StemSplitterZ-*-${{ matrix.name }}.dmg
           compression-level: 0   # already compressed
+
+  release:
+    # Once, after both DMGs are built and checked: two jobs creating the release at once could make two drafts.
+    needs: dmg
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: StemSplitterZ-*
+          path: dmgs
+          merge-multiple: true
       - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="$GITHUB_REF_NAME"
-          DMG="$(ls .build/dmg/StemSplitterZ-*.dmg)"
+          DMGS=(dmgs/StemSplitterZ-*.dmg)
+          [ "${#DMGS[@]}" -eq 2 ] || { echo "Expected 2 DMGs, got: ${DMGS[*]}"; exit 1; }
           # A release for this tag already, a draft included? "gh release view TAG" does not see drafts, and a
-          # second draft would get the DMG while the first one is published without it (as v1.0.0 was).
+          # second draft would get the DMGs while the first one is published without them (as v1.0.0 was).
           FOUND="$(gh release list --limit 100 --json tagName --jq ".[] | select(.tagName == \"$TAG\") | .tagName" | head -1)"
           if [ -n "$FOUND" ]; then
-            gh release upload "$TAG" "$DMG" --clobber
+            gh release upload "$TAG" "${DMGS[@]}" --clobber
           else
-            # A draft with the DMG already in it, so its notes can be read before anyone sees it.
+            # A draft with the DMGs already in it, so its notes can be read before anyone sees it.
             NOTES=(--generate-notes)
             [ -f packaging/release-notes.md ] && NOTES=(--notes-file packaging/release-notes.md)
-            gh release create "$TAG" "$DMG" --draft --title "StemSplitterZ ${TAG#v}" "${NOTES[@]}"
+            gh release create "$TAG" "${DMGS[@]}" --draft --title "StemSplitterZ ${TAG#v}" "${NOTES[@]}"
           fi
-          # The DMG is on the release, or this step fails.
-          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx "$(basename "$DMG")"
-          echo "$(basename "$DMG") is on the $TAG release"
+          # Both DMGs are on the release, or this step fails.
+          for DMG in "${DMGS[@]}"; do
+            gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx "$(basename "$DMG")"
+            echo "$(basename "$DMG") is on the $TAG release"
+          done
