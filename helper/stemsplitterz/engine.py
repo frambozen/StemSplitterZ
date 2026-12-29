@@ -4,6 +4,7 @@ htdemucs_6s: MLX on Apple silicon, PyTorch on Intel Macs (on an AMD GPU where th
 bs-roformer-sw: BS-RoFormer SW on MLX on Apple silicon, or in PyTorch on an Intel Mac's AMD GPU. Clearer stems,
 slower, and 699 MB fetched the first time it is chosen. Its weights' licence is unknown.
 """
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -48,8 +49,11 @@ def default_engine() -> str:
     return "mlx" if sys.platform == "darwin" and platform.machine() == "arm64" else "torch"
 
 
-# Kept in a model's folder when an AMD GPU ran out of memory for it: that model is not offered there again.
-TOO_SMALL = ".gpu-too-small"
+# What each model did on this Mac's AMD GPU: NAME.works after a whole run there; NAME.trying during its first
+# runs, left behind if the helper stopped in one; NAME.unusable after a failure there, or after it stopped in its
+# first runs twice (once may be the app quitting), and then the model is not offered on this Mac again.
+GPU_DIR = paths.MODELS / "gpu"
+_trying = set()  # first runs going on in this helper
 
 
 @lru_cache(maxsize=None)
@@ -87,27 +91,67 @@ def gpu():
     return torch.device("mps")
 
 
-def _out_of_memory(problem: Exception) -> bool:
-    return isinstance(problem, RuntimeError) and "out of memory" in str(problem)
-
-
-def on_gpu(folder) -> bool:
-    """The model kept in `folder` can run on this Intel Mac's AMD GPU: there is one, and it never ran out."""
-    return default_engine() == "torch" and radeon() and not (folder / TOO_SMALL).exists()
-
-
-def within_gpu_memory(folder, label, work):
-    """`work()` on the GPU; if the GPU runs out of memory, the model in `folder` is not offered again."""
-    import torch
+def _attempts(trying) -> int:
     try:
-        return work()
+        return int(trying.read_text() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def _unusable(name, why):
+    log.warning("%s does not work on this Mac's GPU, and is not offered again: %s", name, why)
+    GPU_DIR.mkdir(parents=True, exist_ok=True)
+    (GPU_DIR / f"{name}.unusable").write_text(why)
+    (GPU_DIR / f"{name}.trying").unlink(missing_ok=True)
+
+
+def gpu_usable(name) -> bool:
+    """Model `name` has not failed on this Mac's GPU."""
+    if (GPU_DIR / f"{name}.unusable").exists():
+        return False
+    trying = GPU_DIR / f"{name}.trying"
+    if name not in _trying and _attempts(trying) >= 2:
+        _unusable(name, "the helper stopped twice while it ran there for the first time")
+        return False
+    return True
+
+
+def on_gpu(name) -> bool:
+    """Model `name` can run on this Intel Mac's AMD GPU: there is one, and the model never failed on it."""
+    return default_engine() == "torch" and radeon() and gpu_usable(name)
+
+
+@contextlib.contextmanager
+def trial(name, label):
+    """Runs model `name` on the GPU. If it fails there (out of memory, an operation this GPU cannot do), it is
+    not offered on this Mac again, and StemError("gpu") says so; a crash in its first runs is found next time."""
+    from .audio import StemError
+    trying = GPU_DIR / f"{name}.trying"
+    first = not (GPU_DIR / f"{name}.works").exists()
+    if first:
+        GPU_DIR.mkdir(parents=True, exist_ok=True)
+        trying.write_text(str(_attempts(trying) + 1))
+        _trying.add(name)
+    try:
+        yield
+    except (Cancelled, StemError):
+        raise
     except Exception as problem:
-        if not _out_of_memory(problem):
-            raise
-        torch.mps.empty_cache()
-        (folder / TOO_SMALL).touch()
-        from .audio import StemError
-        raise StemError("gpu_memory", f"the GPU has not enough memory for {label}") from problem
+        _unusable(name, f"{type(problem).__name__}: {problem}"[:300])
+        raise StemError("gpu", f"{label} failed on the GPU: {problem}") from problem
+    else:
+        if first:
+            (GPU_DIR / f"{name}.works").touch()
+    finally:
+        torch = sys.modules.get("torch")
+        try:
+            if torch is not None and torch.backends.mps.is_available():
+                torch.mps.empty_cache()  # Metal keeps what it used otherwise, and the next run needs it
+        except Exception:  # a GPU in trouble; never in the way of the reason above
+            pass
+        if first:
+            trying.unlink(missing_ok=True)
+            _trying.discard(name)
 
 
 class MLXEngine:
@@ -152,14 +196,27 @@ class TorchEngine:
         from demucs.pretrained import get_model
         self.model = get_model(MODEL)
         self.sources = list(self.model.sources)
-        self.device = gpu() or "cpu"
+        self.device = (gpu() if on_gpu(MODEL) else None) or "cpu"
 
     @property
     def label(self):
         return "PyTorch (CPU)" if self.device == "cpu" else "PyTorch (AMD GPU)"
 
     def run(self, mix: np.ndarray, step, level=None) -> dict:
-        import contextlib
+        if self.device != "cpu":
+            from .audio import StemError
+            try:
+                with trial(MODEL, "The standard model"):
+                    return self._run(mix, step, level)
+            except StemError as problem:
+                if problem.code != "gpu":
+                    raise
+                log.warning("The processor from now on")
+                self.device = "cpu"
+                self.model.cpu()
+        return self._run(mix, step, level)
+
+    def _run(self, mix, step, level):
         import inspect
 
         import torch
@@ -179,20 +236,8 @@ class TorchEngine:
         else:  # demucs 4.0.1, on Intel Macs: its progress bar, counted instead of drawn
             options["progress"] = True
             follow = _Progress(step)
-        try:
-            with torch.no_grad(), (follow.borrowing(apply) if follow else contextlib.nullcontext()):
-                out = apply.apply_model(self.model, ((wav - mean) / std)[None], **options)[0]
-        except Exception as problem:
-            if self.device == "cpu" or not _out_of_memory(problem):
-                raise
-            log.warning("The GPU ran out of memory; the processor from now on")
-            torch.mps.empty_cache()
-            self.device = "cpu"
-            self.model.cpu()
-            return self.run(mix, step, level)
-        finally:
-            if self.device != "cpu":
-                torch.mps.empty_cache()  # Metal keeps what it used otherwise, and the next piece needs it
+        with torch.no_grad(), (follow.borrowing(apply) if follow else contextlib.nullcontext()):
+            out = apply.apply_model(self.model, ((wav - mean) / std)[None], **options)[0]
         return dict(zip(self.sources, (out * std + mean).cpu().numpy()))
 
 
@@ -358,7 +403,7 @@ class TorchRoformerEngine:
         config = json.loads((SW_DIR / "config.json").read_text())
         model = roformer.BSRoformer(config["model"])
         model.load_state_dict(roformer.read_safetensors(SW_DIR / "model.safetensors"), strict=True)
-        self.model = model.eval().to(self.device)
+        self.model = model.eval()  # onto the GPU in run(), where a failure is caught
         self.chunk, self.overlap = config["audio"]["chunk_size"], config["inference"]["num_overlap"]
         self.sources = list(config["training"]["instruments"])
 
@@ -371,9 +416,10 @@ class TorchRoformerEngine:
             torch.mps.empty_cache()
             return out
 
-        result = within_gpu_memory(SW_DIR, "BS-RoFormer SW", lambda: demix(
-            np.ascontiguousarray(mix, dtype=np.float32), forward, self.chunk, self.overlap,
-            lambda fraction: step(min(fraction, 0.98))))
+        with trial("bs-roformer-sw", "High quality"):
+            self.model.to(self.device)
+            result = demix(np.ascontiguousarray(mix, dtype=np.float32), forward, self.chunk, self.overlap,
+                           lambda fraction: step(min(fraction, 0.98)))
         return dict(zip(self.sources, result))
 
 
@@ -385,7 +431,7 @@ def on_mlx() -> bool:
 
 def high_quality() -> bool:
     """BS-RoFormer SW runs here: MLX on Apple silicon, or an AMD GPU on an Intel Mac that has not run out."""
-    return on_mlx() or on_gpu(SW_DIR)
+    return on_mlx() or on_gpu("bs-roformer-sw")
 
 
 def models() -> list:
@@ -395,9 +441,9 @@ def models() -> list:
     from . import drums, guitar, tabs
     return [{"id": "htdemucs_6s", "available": True, "ready": True},
             {"id": "bs-roformer-sw", "available": high_quality(), "ready": kind == "fake" or sw_ready(), "slow": slow},
-            {"id": "lead-rhythm", "available": on_mlx() or on_gpu(guitar.LEAD_DIR),
+            {"id": "lead-rhythm", "available": on_mlx() or on_gpu("lead-rhythm"),
              "ready": kind == "fake" or guitar.lead_ready(), "slow": slow},
-            {"id": "drumsep", "available": on_mlx() or on_gpu(drums.KICK_DIR),
+            {"id": "drumsep", "available": on_mlx() or on_gpu("drumsep"),
              "ready": kind == "fake" or drums.kick_ready(), "slow": slow},
             {"id": "notes", "available": kind == "fake" or tabs.available(), "ready": kind == "fake" or tabs.ready()}]
 
