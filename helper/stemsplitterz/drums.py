@@ -1,7 +1,7 @@
 """Splitting the kick drum off the drum stem.
 
 DrumSep (MDX23C, 5 stems: kick, snare, toms, hi-hat, cymbals, by jarredou) hears each
-piece of a kit; only its kick is kept. The drums are then the drum stem minus that
+piece of a kit; only its kick is kept. On MLX on Apple silicon, in PyTorch on an Intel Mac's AMD GPU. The drums are then the drum stem minus that
 kick, so the two always add back up to it, and anything DrumSep cannot place (hand
 percussion such as congas) stays with the drums. The author's own upload is gone;
 this is the copy on two independent mirrors, which match. No licence was published.
@@ -67,6 +67,42 @@ class KickModel:
             return result
 
         return demix(np.ascontiguousarray(drums, dtype=np.float32), forward, self.chunk, KICK_OVERLAP, step)[0]
+
+
+class TorchKickModel:
+    """DrumSep in PyTorch (mdx23c.py), on an Intel Mac's AMD GPU: `kick(drums)` as KickModel's."""
+
+    def __init__(self, fetching=None):
+        from . import checkpoint, engine, mdx23c
+        engine.fetch(KICK_DIR, KICK_URL, KICK_FILES, KICK_CHECKED, fetching, "DrumSep")
+        import torch
+        import yaml
+        config = yaml.safe_load((KICK_DIR / KICK_CONFIG).read_text())
+        model = mdx23c.TfcTdfNet(config)
+        weights = checkpoint.load(KICK_DIR / KICK_WEIGHTS)
+        model.load_state_dict({k: torch.from_numpy(v) for k, v in weights.items()}, strict=True)  # all, or none
+        self.model, self.chunk = model.eval().to(engine.gpu()), config["audio"]["chunk_size"]
+        self.index = list(config["training"]["instruments"]).index("kick")
+
+    def kick(self, drums: np.ndarray, step=None) -> np.ndarray:
+        import torch
+        from .engine import demix, within_gpu_memory
+
+        def forward(pieces):
+            with torch.no_grad():
+                out = self.model(torch.from_numpy(pieces))[:, self.index:self.index + 1].numpy()
+            torch.mps.empty_cache()
+            return out
+
+        return within_gpu_memory(KICK_DIR, "DrumSep", lambda: demix(
+            np.ascontiguousarray(drums, dtype=np.float32), forward, self.chunk, KICK_OVERLAP, step)[0])
+
+
+def model(fetching=None):
+    """The kick model this Mac runs: MLX on Apple silicon, PyTorch on an Intel Mac's AMD GPU."""
+    from . import engine
+    kind = engine.default_engine()
+    return ToneKick() if kind == "fake" else KickModel(fetching) if kind == "mlx" else TorchKickModel(fetching)
 
 
 class ToneKick:

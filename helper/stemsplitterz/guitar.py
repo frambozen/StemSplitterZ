@@ -11,7 +11,8 @@ A single mono rhythm guitar, or a solo panned to one side, cannot be split this
 way; `report` says when that seems to be the case.
 
 `LeadModel` is the other way: a model trained to hear a lead guitar (a Mel-Band
-RoFormer shared by listra92, credited to "Dry Paint Dealer Undr"), run on MLX.
+RoFormer shared by listra92, credited to "Dry Paint Dealer Undr"), run on MLX (on an Intel Mac's AMD GPU,
+`TorchLeadModel`, in PyTorch).
 It does not depend on the mix, and the rhythm is again what is left. Its licence
 is unverified: the repository is tagged openrail++, with no text, and it
 gathers models made by others.
@@ -115,6 +116,49 @@ def lead_ready() -> bool:
     return engine.ready(LEAD_DIR, LEAD_FILES, LEAD_CHECKED)
 
 
+def lead_config() -> dict:
+    import yaml
+
+    class Config(yaml.SafeLoader):
+        pass
+    Config.add_constructor("tag:yaml.org,2002:python/tuple", lambda loader, node: tuple(loader.construct_sequence(node)))
+    return yaml.load((LEAD_DIR / LEAD_CONFIG).read_text(), Loader=Config)
+
+
+class TorchLeadModel:
+    """The lead guitar model in PyTorch (roformer.py), on an Intel Mac's AMD GPU: `lead(stem)` as LeadModel's."""
+
+    def __init__(self, fetching=None):
+        from . import checkpoint, engine, roformer
+        engine.fetch(LEAD_DIR, LEAD_URL, LEAD_FILES, LEAD_CHECKED, fetching, "Lead/rhythm model")
+        import torch
+        config = lead_config()
+        model = roformer.MelBandRoformer(config["model"])
+        weights = checkpoint.load(LEAD_DIR / LEAD_WEIGHTS)
+        model.load_state_dict({k: torch.from_numpy(v) for k, v in weights.items()}, strict=True)  # all, or none
+        self.model, self.chunk = model.eval().to(engine.gpu()), config["audio"]["chunk_size"]
+
+    def lead(self, stem: np.ndarray, step=None) -> np.ndarray:
+        import torch
+        from .engine import demix, within_gpu_memory
+
+        def forward(pieces):
+            with torch.no_grad():
+                out = self.model(torch.from_numpy(pieces)).numpy()
+            torch.mps.empty_cache()
+            return out
+
+        return within_gpu_memory(LEAD_DIR, "the lead/rhythm model", lambda: demix(
+            np.ascontiguousarray(stem, dtype=np.float32), forward, self.chunk, LEAD_OVERLAP, step)[0])
+
+
+def lead_model(fetching=None):
+    """The lead model this Mac runs: MLX on Apple silicon, PyTorch on an Intel Mac's AMD GPU."""
+    from . import engine
+    kind = engine.default_engine()
+    return ToneLead() if kind == "fake" else LeadModel(fetching) if kind == "mlx" else TorchLeadModel(fetching)
+
+
 class ToneLead:
     """Test double for LeadModel: a fixed share of the stem. Not a separator."""
 
@@ -132,16 +176,12 @@ class LeadModel:
         engine.fetch(LEAD_DIR, LEAD_URL, LEAD_FILES, LEAD_CHECKED, fetching, "Lead/rhythm model")
         import mlx.core as mx
         import mlx.nn as nn
-        import yaml
         from mlx.utils import tree_flatten
         from mlx_audio_separator.separator.models.roformer.loader import (
             convert_torch_to_mlx_weights, create_mel_band_roformer_mlx)
         from mlx_audio_separator.separator.models.roformer.mel_band_roformer import MaskEstimator
 
-        class Config(yaml.SafeLoader):
-            pass
-        Config.add_constructor("tag:yaml.org,2002:python/tuple", lambda loader, node: tuple(loader.construct_sequence(node)))
-        config = yaml.load((LEAD_DIR / LEAD_CONFIG).read_text(), Loader=Config)
+        config = lead_config()
         weights = convert_torch_to_mlx_weights(checkpoint.load(LEAD_DIR / LEAD_WEIGHTS))
         cfg = dict(config["model"])
         # The config counts the output stage's hidden layers; its weights show the linear ones.

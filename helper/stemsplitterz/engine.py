@@ -48,8 +48,8 @@ def default_engine() -> str:
     return "mlx" if sys.platform == "darwin" and platform.machine() == "arm64" else "torch"
 
 
-# A Mac whose AMD GPU ran out of memory for High quality: it is not offered there again.
-GPU_TOO_SMALL = SW_DIR / ".gpu-too-small"
+# Kept in a model's folder when an AMD GPU ran out of memory for it: that model is not offered there again.
+TOO_SMALL = ".gpu-too-small"
 
 
 @lru_cache(maxsize=None)
@@ -89,6 +89,25 @@ def gpu():
 
 def _out_of_memory(problem: Exception) -> bool:
     return isinstance(problem, RuntimeError) and "out of memory" in str(problem)
+
+
+def on_gpu(folder) -> bool:
+    """The model kept in `folder` can run on this Intel Mac's AMD GPU: there is one, and it never ran out."""
+    return default_engine() == "torch" and radeon() and not (folder / TOO_SMALL).exists()
+
+
+def within_gpu_memory(folder, label, work):
+    """`work()` on the GPU; if the GPU runs out of memory, the model in `folder` is not offered again."""
+    import torch
+    try:
+        return work()
+    except Exception as problem:
+        if not _out_of_memory(problem):
+            raise
+        torch.mps.empty_cache()
+        (folder / TOO_SMALL).touch()
+        from .audio import StemError
+        raise StemError("gpu_memory", f"the GPU has not enough memory for {label}") from problem
 
 
 class MLXEngine:
@@ -352,38 +371,34 @@ class TorchRoformerEngine:
             torch.mps.empty_cache()
             return out
 
-        try:
-            result = demix(np.ascontiguousarray(mix, dtype=np.float32), forward, self.chunk, self.overlap,
-                           lambda fraction: step(min(fraction, 0.98)))
-        except Exception as problem:
-            if not _out_of_memory(problem):
-                raise
-            torch.mps.empty_cache()
-            GPU_TOO_SMALL.touch()
-            from .audio import StemError
-            raise StemError("gpu_memory", "the GPU has not enough memory for BS-RoFormer SW") from problem
+        result = within_gpu_memory(SW_DIR, "BS-RoFormer SW", lambda: demix(
+            np.ascontiguousarray(mix, dtype=np.float32), forward, self.chunk, self.overlap,
+            lambda fraction: step(min(fraction, 0.98))))
         return dict(zip(self.sources, result))
+
+
+def on_mlx() -> bool:
+    """The MLX models run here: Apple silicon (or the test engine)."""
+    kind = default_engine()
+    return kind == "fake" or (kind == "mlx" and importlib.util.find_spec("mlx_audio_separator") is not None)
 
 
 def high_quality() -> bool:
     """BS-RoFormer SW runs here: MLX on Apple silicon, or an AMD GPU on an Intel Mac that has not run out."""
-    kind = default_engine()
-    if kind == "mlx":
-        return importlib.util.find_spec("mlx_audio_separator") is not None
-    return kind == "fake" or (kind == "torch" and radeon() and not GPU_TOO_SMALL.exists())
+    return on_mlx() or on_gpu(SW_DIR)
 
 
 def models() -> list:
     """What this Mac can split with, and whether it is on disk yet."""
     kind = default_engine()
-    # The kick and lead models run on MLX only, so far.
-    sw = kind == "fake" or (kind == "mlx" and importlib.util.find_spec("mlx_audio_separator") is not None)
+    slow = kind == "torch"  # on an Intel Mac's GPU
     from . import drums, guitar, tabs
     return [{"id": "htdemucs_6s", "available": True, "ready": True},
-            {"id": "bs-roformer-sw", "available": high_quality(), "ready": kind == "fake" or sw_ready(),
-             "slow": kind == "torch"},
-            {"id": "lead-rhythm", "available": sw, "ready": kind == "fake" or guitar.lead_ready()},
-            {"id": "drumsep", "available": sw, "ready": kind == "fake" or drums.kick_ready()},
+            {"id": "bs-roformer-sw", "available": high_quality(), "ready": kind == "fake" or sw_ready(), "slow": slow},
+            {"id": "lead-rhythm", "available": on_mlx() or on_gpu(guitar.LEAD_DIR),
+             "ready": kind == "fake" or guitar.lead_ready(), "slow": slow},
+            {"id": "drumsep", "available": on_mlx() or on_gpu(drums.KICK_DIR),
+             "ready": kind == "fake" or drums.kick_ready(), "slow": slow},
             {"id": "notes", "available": kind == "fake" or tabs.available(), "ready": kind == "fake" or tabs.ready()}]
 
 

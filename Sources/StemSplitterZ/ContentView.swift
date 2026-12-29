@@ -115,8 +115,11 @@ struct StartView: View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle(model.t("Pisahkan kick dari drum", "Separate the kick from the drums"),
                    isOn: Binding(get: { model.kickOn }, set: { model.choose(kick: $0) }))
-            Text(model.t("Setelah lagu selesai dipisahkan, kick dipisahkan dari drum dalam sekitar satu menit, tanpa menghentikan lagu.",
-                         "After a song is split, the kick is split off the drums in about a minute, without stopping the song.")
+            Text((drumsep.slow == true
+                  ? model.t("Setelah lagu selesai dipisahkan, kick dipisahkan dari drum dalam beberapa menit di Mac ini, tanpa menghentikan lagu.",
+                            "After a song is split, the kick is split off the drums in a few minutes on this Mac, without stopping the song.")
+                  : model.t("Setelah lagu selesai dipisahkan, kick dipisahkan dari drum dalam sekitar satu menit, tanpa menghentikan lagu.",
+                            "After a song is split, the kick is split off the drums in about a minute, without stopping the song."))
                  + (drumsep.ready ? "" : model.t(" Unduhan 437 MB saat pertama kali.", " Downloads 437 MB the first time."))
                  + model.t(" Lisensi DrumSep tidak diketahui, jadi pakai untuk keperluan pribadi saja.",
                            " DrumSep's licence is unknown, so keep it to personal use."))
@@ -128,8 +131,11 @@ struct StartView: View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle(model.t("Pisahkan gitar melodi dan ritem", "Separate lead and rhythm guitar"),
                    isOn: Binding(get: { model.leadOn }, set: { model.choose(lead: $0) }))
-            Text(model.t("Setelah lagu selesai dipisahkan, model AI memisahkan gitar melodi dari gitar ritem dalam sekitar satu menit, tanpa menghentikan lagu.",
-                         "After a song is split, the AI model splits the lead off the rhythm guitar in about a minute, without stopping the song.")
+            Text((lead.slow == true
+                  ? model.t("Setelah lagu selesai dipisahkan, model AI memisahkan gitar melodi dari gitar ritem dalam beberapa menit di Mac ini, tanpa menghentikan lagu.",
+                            "After a song is split, the AI model splits the lead off the rhythm guitar in a few minutes on this Mac, without stopping the song.")
+                  : model.t("Setelah lagu selesai dipisahkan, model AI memisahkan gitar melodi dari gitar ritem dalam sekitar satu menit, tanpa menghentikan lagu.",
+                            "After a song is split, the AI model splits the lead off the rhythm guitar in about a minute, without stopping the song."))
                  + (lead.ready ? "" : model.t(" Unduhan 337 MB saat pertama kali.", " Downloads 337 MB the first time."))
                  + model.t(" Lisensinya belum pasti, jadi pakai untuk keperluan pribadi saja.",
                            " Its licence is unverified, so keep it to personal use."))

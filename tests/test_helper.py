@@ -1244,18 +1244,23 @@ def test_a_model_this_mac_cannot_run_falls_back_to_the_standard_one(monkeypatch)
     assert engine.usable("htdemucs_6s") == "htdemucs_6s"
 
 
-def test_high_quality_on_an_intel_mac_only_with_a_working_amd_gpu(monkeypatch):
+def test_gpu_models_on_an_intel_mac_only_with_a_working_amd_gpu(monkeypatch):
     from stemsplitterz import engine
+    gpu_models = ("bs-roformer-sw", "lead-rhythm", "drumsep")
     monkeypatch.setattr(engine, "default_engine", lambda: "torch")
-    monkeypatch.setattr(engine, "GPU_TOO_SMALL", ROOT / "gpu-too-small")
     offered = {}
-    for answer in ("0", "1"):
+    for answer in ("0", "1"):  # no AMD GPU, one
         monkeypatch.setenv("SSZ_GPU", answer)
         engine.radeon.cache_clear()
-        offered[answer] = {m["id"]: m for m in engine.models()}["bs-roformer-sw"]
-    assert not offered["0"]["available"] and offered["1"]["available"] and offered["1"]["slow"]
-    engine.GPU_TOO_SMALL.touch()  # it ran out of graphics memory once
-    assert not {m["id"]: m for m in engine.models()}["bs-roformer-sw"]["available"]
+        offered[answer] = {m["id"]: m for m in engine.models()}
+    assert not any(offered["0"][m]["available"] for m in gpu_models)
+    assert all(offered["1"][m]["available"] and offered["1"][m]["slow"] for m in gpu_models)
+    assert offered["1"]["notes"]["available"] == offered["0"]["notes"]["available"]  # tabs need no GPU
+    engine.SW_DIR.mkdir(parents=True, exist_ok=True)
+    (engine.SW_DIR / engine.TOO_SMALL).touch()  # High quality ran out of graphics memory once
+    now = {m["id"]: m["available"] for m in engine.models()}
+    assert not now["bs-roformer-sw"] and now["lead-rhythm"] and now["drumsep"]
+    (engine.SW_DIR / engine.TOO_SMALL).unlink()
     engine.radeon.cache_clear()
 
 
@@ -1291,3 +1296,25 @@ def test_pytorch_roformer_in_parts_splits_as_all_at_once_and_reads_its_weights(t
     again.load_state_dict(roformer.read_safetensors(path), strict=True)
     with torch.no_grad():
         assert torch.equal(again(audio), whole)
+
+
+def test_pytorch_kick_and_lead_models_split_a_stereo_piece():
+    torch = pytest.importorskip("torch")  # Intel Macs
+    from stemsplitterz import mdx23c, roformer
+    torch.manual_seed(0)
+    audio = torch.randn(1, 2, 16256) * 0.1  # 128 frames, which halve evenly, as the real 1024 do
+    lead = roformer.MelBandRoformer({
+        "dim": 32, "depth": 1, "stereo": True, "num_stems": 1, "time_transformer_depth": 1,
+        "freq_transformer_depth": 1, "num_bands": 16, "dim_head": 16, "heads": 2, "sample_rate": 44100,
+        "stft_n_fft": 512, "stft_hop_length": 128, "stft_win_length": 512, "stft_normalized": False,
+        "mask_estimator_depth": 2, "mlp_expansion_factor": 2}).eval()
+    kick = mdx23c.TfcTdfNet({
+        "audio": {"chunk_size": 16256, "dim_f": 256, "n_fft": 512, "hop_length": 128, "num_channels": 2},
+        "model": {"act": "gelu", "bottleneck_factor": 4, "growth": 8, "norm": "InstanceNorm",
+                  "num_blocks_per_scale": 1, "num_channels": 8, "num_scales": 2, "num_subbands": 4, "scale": [2, 2]},
+        "training": {"instruments": ["kick", "snare"], "target_instrument": None}}).eval()
+    with torch.no_grad():
+        assert lead(audio).shape == (1, 1, 2, 16256)
+        assert kick(audio).shape == (1, 2, 2, 16256)
+    # Every frequency is in at least one mel band, so no part of the sound is left without a mask.
+    assert (lead.shared > 0).all() and lead.shared.shape == (257 * 2,)

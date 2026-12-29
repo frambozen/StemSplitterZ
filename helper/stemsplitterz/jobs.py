@@ -380,8 +380,7 @@ class Studio:
                 if self.lead_model is None:
                     def fetching(fraction):  # the first time: download it
                         job.update(stage="fetching", progress=round(float(fraction), 4))
-                    fake = engine.default_engine() == "fake"
-                    self.lead_model = guitar.ToneLead() if fake else guitar.LeadModel(fetching)
+                    self.lead_model = guitar.lead_model(fetching)
                 job.update(stage="splitting", progress=0.0)
                 with self.gpu:
                     lead = self.lead_model.lead(stem, lambda f: job.update(progress=round(float(f), 4)))
@@ -440,8 +439,7 @@ class Studio:
             if self.kick_model is None:
                 def fetching(fraction):  # the first time: download it
                     job.update(stage="fetching", progress=round(float(fraction), 4))
-                fake = engine.default_engine() == "fake"
-                self.kick_model = drums.ToneKick() if fake else drums.KickModel(fetching)
+                self.kick_model = drums.model(fetching)
             job.update(stage="splitting", progress=0.0)
             with self.gpu:
                 kick = self.kick_model.kick(stem, lambda f: job.update(progress=round(float(f), 4)))
