@@ -278,6 +278,11 @@ def models() -> list:
             {"id": "notes", "available": kind == "fake" or tabs.available(), "ready": kind == "fake" or tabs.ready()}]
 
 
+def usable(model: str) -> str:
+    """`model` if this Mac can split with it, else the standard one: settings can come from another Mac."""
+    return model if any(m["id"] == model and m["available"] for m in models()) else MODEL
+
+
 class ToneEngine:
     """Test double: six quiet copies that sum to the input. Not a separator."""
     label = "TEST ENGINE, not real separation"

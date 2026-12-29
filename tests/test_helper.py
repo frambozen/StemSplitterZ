@@ -1234,3 +1234,11 @@ def test_ffmpeg_is_unpacked_once_fetched(tmp_path, monkeypatch):
     tools.fetch()
     assert tools.own_ready() and sorted(p.name for p in (tmp_path / "ffmpeg").iterdir()) == ["ffmpeg", "ffprobe"]
     assert subprocess.run([str(tmp_path / "ffmpeg" / "ffprobe")], capture_output=True, text=True).stdout.strip() == "ffprobe"
+
+
+def test_a_model_this_mac_cannot_run_falls_back_to_the_standard_one(monkeypatch):
+    from stemsplitterz import engine
+    monkeypatch.setattr(engine, "models", lambda: [{"id": "htdemucs_6s", "available": True},
+                                                   {"id": "bs-roformer-sw", "available": False}])
+    assert engine.usable("bs-roformer-sw") == "htdemucs_6s"  # chosen on an Apple silicon Mac, say
+    assert engine.usable("htdemucs_6s") == "htdemucs_6s"

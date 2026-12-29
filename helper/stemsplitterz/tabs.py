@@ -10,6 +10,7 @@ official string and fret) and 73% of the bass's (79%).
 """
 import importlib.util
 import math
+from functools import lru_cache
 
 import numpy as np
 
@@ -45,8 +46,16 @@ FAINT = 0.25
 RINGING_ONLY = True
 
 
+@lru_cache(maxsize=None)
 def available() -> bool:
-    return importlib.util.find_spec("onnxruntime") is not None
+    """ONNX Runtime is there and loads on this Mac; if not, the app offers no transcribing."""
+    if importlib.util.find_spec("onnxruntime") is None:
+        return False
+    try:
+        import onnxruntime  # noqa: F401
+    except Exception:  # installed, but not for this Mac
+        return False
+    return True
 
 
 def ready() -> bool:
