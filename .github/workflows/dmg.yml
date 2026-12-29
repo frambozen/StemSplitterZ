@@ -39,6 +39,7 @@ jobs:
           name: StemSplitterZ-${{ matrix.name }}
           path: .build/StemSplitterZ-*-${{ matrix.name }}.dmg
           compression-level: 0   # already compressed
+          include-hidden-files: true   # .build: left out otherwise, and the release finds no DMG (v1.1.0's first try)
 
   release:
     # Once, after both DMGs are built and checked: two jobs creating the release at once could make two drafts.
