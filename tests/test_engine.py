@@ -11,6 +11,9 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+if sys.platform == "win32":  # the engine is built with cc against CoreAudio or Linux; Windows has neither yet
+    pytest.skip("the playback engine is not built on Windows yet", allow_module_level=True)
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "Sources" / "CStemSplitterZAudio"
 RATE, BPM = 44100, 120

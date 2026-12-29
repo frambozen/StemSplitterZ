@@ -1,8 +1,12 @@
 """Where StemSplitterZ keeps things. Every location can be overridden for tests."""
 import os
+import sys
 from pathlib import Path
 
-SUPPORT = Path(os.environ.get("SSZ_SUPPORT", "~/Library/Application Support/StemSplitterZ")).expanduser()
+# The app's own files (models, settings, the engine's Python): macOS's Application Support, Windows' local AppData.
+_HOME = (Path(os.environ.get("LOCALAPPDATA", "~/AppData/Local")) if sys.platform == "win32"
+         else Path("~/Library/Application Support")) / "StemSplitterZ"
+SUPPORT = Path(os.environ.get("SSZ_SUPPORT", str(_HOME))).expanduser()
 OUTPUT = Path(os.environ.get("SSZ_OUTPUT", "~/Music/StemSplitterZ")).expanduser()
 MODELS = SUPPORT / "models"
 READY = MODELS / ".ready"
