@@ -1242,3 +1242,52 @@ def test_a_model_this_mac_cannot_run_falls_back_to_the_standard_one(monkeypatch)
                                                    {"id": "bs-roformer-sw", "available": False}])
     assert engine.usable("bs-roformer-sw") == "htdemucs_6s"  # chosen on an Apple silicon Mac, say
     assert engine.usable("htdemucs_6s") == "htdemucs_6s"
+
+
+def test_high_quality_on_an_intel_mac_only_with_a_working_amd_gpu(monkeypatch):
+    from stemsplitterz import engine
+    monkeypatch.setattr(engine, "default_engine", lambda: "torch")
+    monkeypatch.setattr(engine, "GPU_TOO_SMALL", ROOT / "gpu-too-small")
+    offered = {}
+    for answer in ("0", "1"):
+        monkeypatch.setenv("SSZ_GPU", answer)
+        engine.radeon.cache_clear()
+        offered[answer] = {m["id"]: m for m in engine.models()}["bs-roformer-sw"]
+    assert not offered["0"]["available"] and offered["1"]["available"] and offered["1"]["slow"]
+    engine.GPU_TOO_SMALL.touch()  # it ran out of graphics memory once
+    assert not {m["id"]: m for m in engine.models()}["bs-roformer-sw"]["available"]
+    engine.radeon.cache_clear()
+
+
+def test_pytorch_roformer_in_parts_splits_as_all_at_once_and_reads_its_weights(tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")  # Intel Macs
+    from stemsplitterz import roformer
+    torch.manual_seed(0)
+    config = {"dim": 32, "depth": 2, "stereo": True, "num_stems": 3, "time_transformer_depth": 1,
+              "freq_transformer_depth": 1, "freqs_per_bands": [2] * 4 + [8] * 4 + [16] * 2 + [57],  # 129 frequencies
+              "dim_head": 16, "heads": 2, "mask_estimator_depth": 2, "mlp_expansion_factor": 4,
+              "stft_n_fft": 256, "stft_hop_length": 64, "stft_win_length": 256, "stft_normalized": False}
+    model = roformer.BSRoformer(config).eval()
+    audio = torch.randn(1, 2, 8000) * 0.1
+    with torch.no_grad():
+        parts = model(audio)
+        monkeypatch.setattr(roformer, "BANDS_AT_ONCE", 1000)
+        monkeypatch.setattr(roformer, "FRAMES_AT_ONCE", 100000)
+        whole = model(audio)
+    assert parts.shape == (1, 3, 2, 8000)
+    assert torch.allclose(parts, whole, atol=1e-6)
+    # The weights, written as .safetensors and read back: every name, every number.
+    weights = {k: v.numpy() for k, v in model.state_dict().items()}
+    header, offset, blobs = {}, 0, []
+    for name, value in weights.items():
+        blob = np.ascontiguousarray(value, np.float32).tobytes()
+        header[name] = {"dtype": "F32", "shape": list(value.shape), "data_offsets": [offset, offset + len(blob)]}
+        offset += len(blob)
+        blobs.append(blob)
+    text = json.dumps(header).encode()
+    path = tmp_path / "model.safetensors"
+    path.write_bytes(len(text).to_bytes(8, "little") + text + b"".join(blobs))
+    again = roformer.BSRoformer(config).eval()
+    again.load_state_dict(roformer.read_safetensors(path), strict=True)
+    with torch.no_grad():
+        assert torch.equal(again(audio), whole)

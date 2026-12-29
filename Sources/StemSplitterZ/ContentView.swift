@@ -139,8 +139,11 @@ struct StartView: View {
 
     private func highQualityNote(_ best: ModelOption) -> String {
         let fetch = best.ready ? "" : model.t(" Unduhan 700 MB saat pertama kali dipakai.", " Downloads 700 MB the first time.")
-        return model.t("Gitar, piano, drum, dan vokal lebih bersih, tetapi lebih lambat.", "Cleaner guitar, piano, drums and vocals, but slower.")
-            + fetch
+        let speed = best.slow == true
+            ? model.t("Gitar, piano, drum, dan vokal lebih bersih, tetapi di Mac ini jauh lebih lambat: sekitar satu setengah kali panjang lagunya.",
+                      "Cleaner guitar, piano, drums and vocals, but much slower on this Mac: about one and a half times the song's length.")
+            : model.t("Gitar, piano, drum, dan vokal lebih bersih, tetapi lebih lambat.", "Cleaner guitar, piano, drums and vocals, but slower.")
+        return speed + fetch
             + model.t(" Lisensi bobot model ini tidak diketahui, jadi pakai untuk keperluan pribadi saja.",
                       " The licence of this model's weights is unknown, so keep it to personal use.")
     }

@@ -16,6 +16,8 @@ def prepare_environment() -> None:
     os.environ.setdefault("DEMUCS_MLX_CACHE_DIR", str(MODELS / "mlx"))
     os.environ.setdefault("HF_HOME", str(MODELS / "hf"))
     os.environ.setdefault("TORCH_HOME", str(MODELS / "torch"))
+    # On an Intel Mac's GPU, what PyTorch 2.2 cannot do there (the FFTs) is done on the processor.
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
     if READY.exists():  # model already on disk: never touch the network again
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
