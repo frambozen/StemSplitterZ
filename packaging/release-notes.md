@@ -2,23 +2,33 @@ StemSplitterZ splits a song into stems on your Mac — drums, bass, vocals, guit
 plus the kick and the lead guitar on their own — with a mixer, metronome, chords, tabs, cues and
 stage outputs to practise and play along. Songs are never uploaded: everything runs on your Mac.
 
+## New in 1.1.0
+
+- **Intel Macs.** StemSplitterZ now comes as a DMG for Intel Macs too. The standard model splits on the
+  processor there, so a song takes about as long as the song itself (Apple silicon takes seconds); the High
+  quality model, the kick and lead stems and the tabs need Apple silicon.
+- **A tested yt-dlp.** The downloader for songs from a URL is now a fixed version (yt-dlp 2026.12.12), tried
+  with YouTube before the release, instead of whatever was newest on the day the app was built.
+
 ## New in 1.0.1
 
 - **Songs from a URL need nothing installed.** You no longer need ffmpeg (`brew install ffmpeg`): the first
   song from a URL downloads it once (about 40 MB), checked like the models and kept with them, and every
   song after that uses it. If that download can't be made, YouTube songs still come in.
 
-## Install (Apple silicon)
+## Install
 
-1. Download **StemSplitterZ-1.0.1.dmg** below, open it and drag **StemSplitterZ** onto **Applications**.
-   If you have 1.0.0, replace it; your songs and settings stay.
+1. Download the DMG for your Mac below (Apple menu › About This Mac says which chip it has):
+   - **StemSplitterZ-1.1.0-apple-silicon.dmg** for an M1 or later
+   - **StemSplitterZ-1.1.0-intel.dmg** for an Intel Mac
+
+   Open it and drag **StemSplitterZ** onto **Applications**. If you have an earlier version, replace it; your
+   songs and settings stay.
 2. Open StemSplitterZ. The first time, macOS says it can't verify the app, because it isn't signed with
    a paid Apple Developer ID: click **Done**, open **System Settings › Privacy & Security**, scroll down,
    click **Open Anyway** next to StemSplitterZ and confirm. After that it opens normally.
 3. The first split downloads the standard model (about 105 MB), and the first song from a URL downloads
    ffmpeg (about 40 MB), each only once.
-
-Intel Macs: install from the source code — see the README.
 
 ## What's in StemSplitterZ
 
