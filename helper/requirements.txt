@@ -9,8 +9,10 @@ yt-dlp==2026.12.12   # tried with YouTube before each release: packaging/check-y
 demucs-mlx==1.6.1; sys_platform == "darwin" and platform_machine == "arm64"
 # Apple silicon, optional "High quality" model: BS-RoFormer SW on MLX. engine.py relies on this version.
 mlx-audio-separator==0.1.20; sys_platform == "darwin" and platform_machine == "arm64"
-# Apple silicon: the note model for tabs (Basic Pitch's, downloaded when first used). tabs.py relies on this version.
+# The note model for tabs (Basic Pitch's, downloaded when first used). tabs.py relies on these versions.
 onnxruntime==1.32.0; sys_platform == "darwin" and platform_machine == "arm64"
+# Intel: 1.23.2, the last ONNX Runtime built for Intel Macs; its notes match 1.32.0's.
+onnxruntime==1.23.2; sys_platform == "darwin" and platform_machine == "x86_64"
 # Intel: PyTorch on the CPU.
 # demucs 4.1.0 needs sphn 0.1.12, which has no Intel Mac build; 4.0.1 (pure Python) works with the last PyTorch
 # for Intel Macs. engine.py follows its progress without the callback 4.1.0 added.

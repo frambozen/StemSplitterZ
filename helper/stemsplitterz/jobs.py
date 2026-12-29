@@ -64,7 +64,7 @@ class Studio:
         job = {"id": uuid.uuid4().hex, "name": safe_name(name), "state": "waiting",
                "stage": "waiting", "progress": 0.0, "error": None, "song": None,
                "preview": None, "_focus": None, "_source": source, "_keep": keep, "_cancel": threading.Event(),
-               "_model": settings.load()["model"]}
+               "_model": engine.usable(settings.load()["model"])}
         with self.lock:
             self.jobs[job["id"]] = job
         self.queue.put(job)
@@ -81,7 +81,7 @@ class Studio:
         job = {"id": uuid.uuid4().hex, "name": name, "state": "waiting",
                "stage": "downloading", "progress": 0.0, "error": None, "song": None,
                "preview": None, "_focus": None, "_source": None, "_keep": False,
-               "_cancel": threading.Event(), "_url": url, "_tmpdir": tmpdir, "_model": settings.load()["model"]}
+               "_cancel": threading.Event(), "_url": url, "_tmpdir": tmpdir, "_model": engine.usable(settings.load()["model"])}
         with self.lock:
             self.jobs[job["id"]] = job
         self.queue.put(job)

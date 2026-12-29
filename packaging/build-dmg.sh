@@ -14,7 +14,7 @@ die() { printf '\nError: %s\n' "$1" >&2; exit 1; }
 CHIP="${CHIP:-$(sysctl -in hw.optional.arm64 | grep -q 1 && echo arm64 || echo x86_64)}"
 case "$CHIP" in
   arm64)  RUN=(arch -arm64);  PY_ARCH=aarch64; NAME=apple-silicon; ENGINE="demucs_mlx, mlx_audio_separator, onnxruntime" ;;
-  x86_64) RUN=(arch -x86_64); PY_ARCH=x86_64;  NAME=intel;         ENGINE="demucs, torch" ;;
+  x86_64) RUN=(arch -x86_64); PY_ARCH=x86_64;  NAME=intel;         ENGINE="demucs, torch, onnxruntime" ;;
   *) die "CHIP is arm64 or x86_64." ;;
 esac
 

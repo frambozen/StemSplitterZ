@@ -65,13 +65,15 @@ struct TabSheet: View {
                                              : model.t("Mendengarkan nada…", "Listening for notes…"))
                     .foregroundStyle(.secondary)
             } else {
-                Button(model.tabs[model.tabStem] == nil ? model.t("Tulis tab", "Transcribe") : model.t("Tulis ulang", "Transcribe again")) {
-                    model.transcribe()
+                // Only where this Mac can run the note model; tabs found online work everywhere.
+                if model.noteModel != nil {
+                    Button(model.tabs[model.tabStem] == nil ? model.t("Tulis tab", "Transcribe") : model.t("Tulis ulang", "Transcribe again")) {
+                        model.transcribe()
+                    }
+                    .disabled(model.splittingGuitar && model.tabStem != "bass")
+                    .help(model.tabs[model.tabStem] == nil ? model.t("Membuat draf tab dari stem ini.", "Makes a draft tab from this stem.")
+                          : model.t("Menggantikan tab ini, termasuk perbaikannya (⌘Z membatalkan).", "Replaces this tab, corrections and all (⌘Z undoes it)."))
                 }
-                .disabled(model.noteModel == nil || (model.splittingGuitar && model.tabStem != "bass"))
-                .help(model.noteModel == nil ? model.t("Perlu Mac dengan Apple silicon.", "Needs a Mac with Apple silicon.")
-                      : model.tabs[model.tabStem] == nil ? model.t("Membuat draf tab dari stem ini.", "Makes a draft tab from this stem.")
-                      : model.t("Menggantikan tab ini, termasuk perbaikannya (⌘Z membatalkan).", "Replaces this tab, corrections and all (⌘Z undoes it)."))
                 if made {
                     Button { deleting = true } label: { Image(systemName: "trash") }
                         .help(model.t("Hapus tab ini", "Delete this tab"))

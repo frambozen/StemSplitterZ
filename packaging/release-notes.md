@@ -5,8 +5,8 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
 ## New in 1.1.0
 
 - **Intel Macs.** StemSplitterZ now comes as a DMG for Intel Macs too. The standard model splits on the
-  processor there, so a song takes about as long as the song itself (Apple silicon takes seconds); the High
-  quality model, the kick and lead stems and the tabs need Apple silicon.
+  processor there, so a song takes about as long as the song itself (Apple silicon takes seconds). Tabs work
+  there too; the High quality model and the kick and lead stems need Apple silicon, so they aren't offered.
 - **A tested yt-dlp.** The downloader for songs from a URL is now a fixed version (yt-dlp 2026.12.12), tried
   with YouTube before the release, instead of whatever was newest on the day the app was built.
 

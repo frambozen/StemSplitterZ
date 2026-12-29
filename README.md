@@ -29,7 +29,7 @@ A native Mac app that splits a song into stems (drums, bass, vocals, guitar, pia
 
 Everything it needs is inside (its own Python and splitting engine), except the models: the standard one (about 105 MB) is downloaded the first time you split a song, and the optional ones the first time you choose them. Songs from a URL need nothing more: the first one downloads ffmpeg once (about 40 MB), the same way, to convert each site's best audio to WAV. If that download fails, YouTube songs still come in, as the M4A audio YouTube offers.
 
-On an Intel Mac the standard model splits on the processor, much more slowly than on Apple silicon (about as long as the song itself, where Apple silicon takes seconds), and the High quality model, the kick and lead stems and the tabs are not available: they need Apple silicon.
+On an Intel Mac the standard model splits on the processor, much more slowly than on Apple silicon (about as long as the song itself, where Apple silicon takes seconds), and the High quality model and the kick and lead stems are not offered: they need Apple silicon. Tabs work on both.
 
 ### From the source code
 
