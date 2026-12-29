@@ -144,6 +144,7 @@ def chord_song(path, names, seconds=2.0):
     sf.write(str(path), np.stack([x, x], 1) * 0.8, RATE)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="macOS's say; the stand-in is a shell script")
 def test_say_command(tmp_path, monkeypatch):
     """A stand-in for macOS's `say`, checking exactly what we hand it."""
     from stemsplitterz import voice
@@ -1293,8 +1294,9 @@ def test_ffmpeg_is_unpacked_once_fetched(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "fetch", fake_fetch)
     assert not tools.own_ready()
     tools.fetch()
-    assert tools.own_ready() and sorted(p.name for p in (tmp_path / "ffmpeg").iterdir()) == ["ffmpeg", "ffprobe"]
-    assert subprocess.run([str(tmp_path / "ffmpeg" / "ffprobe")], capture_output=True, text=True).stdout.strip() == "ffprobe"
+    assert tools.own_ready() and sorted(p.name for p in (tmp_path / "ffmpeg").iterdir()) == sorted(tools.PROGRAMS)
+    if sys.platform != "win32":  # the stand-in is a shell script
+        assert subprocess.run([str(tmp_path / "ffmpeg" / "ffprobe")], capture_output=True, text=True).stdout.strip() == "ffprobe"
 
 
 def test_a_model_this_mac_cannot_run_falls_back_to_the_standard_one(monkeypatch):

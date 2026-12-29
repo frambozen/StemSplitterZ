@@ -1,0 +1,19 @@
+name: Windows
+# The Python helper on Windows, the first step towards a Windows version: its tests, and a real split with the
+# model on the processor. The playback engine and the app are macOS only for now.
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  helper:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: The helper's packages
+        run: python -m pip install --disable-pip-version-check -r helper/requirements.txt pytest
+      - name: Helper tests
+        run: python -m pytest -q tests/test_helper.py tests/test_contract.py tests/test_engine.py
+      - name: Separate with the real model
+        working-directory: helper
+        run: python -m stemsplitterz selftest

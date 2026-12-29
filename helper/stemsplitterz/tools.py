@@ -6,6 +6,7 @@ import gzip
 import os
 import platform
 import shutil
+import sys
 
 from . import engine, paths
 from .audio import StemError
@@ -22,8 +23,20 @@ FFMPEG_FILES = {  # chip: {name: (bytes, sha256)}
         "ffmpeg-darwin-x64.gz": (25296431, "929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106"),
         "ffprobe-darwin-x64.gz": (25239438, "d4da574d6e2e197bd259b47d69cf262df9e312af24ad960444f6d806d3d4c186"),
     },
+    "windows": {
+        "ffmpeg-win32-x64.gz": (29581307, "8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77"),
+        "ffprobe-win32-x64.gz": (29521644, "f309e6223ad89d2fe54bccd420a7709b66fd27540674e92309578ed491a43c8d"),
+    },
 }
-PROGRAMS = ("ffmpeg", "ffprobe")  # yt-dlp uses both
+EXE = ".exe" if sys.platform == "win32" else ""
+PROGRAMS = ("ffmpeg" + EXE, "ffprobe" + EXE)  # yt-dlp uses both
+
+
+def _build():
+    """Which of FFMPEG_FILES this computer runs."""
+    if sys.platform == "win32":
+        return "windows"
+    return "arm64" if platform.machine() == "arm64" else "x86_64"
 
 
 def own_ready() -> bool:
@@ -45,14 +58,14 @@ def fetch(progress=None):
     """Download ffmpeg and ffprobe once. `progress(fraction)` may raise to stop it."""
     if own_ready():
         return
-    files = FFMPEG_FILES["arm64" if platform.machine() == "arm64" else "x86_64"]
+    files = FFMPEG_FILES[_build()]
     checked = FFMPEG_DIR / ".checked"
     try:
         engine.fetch(FFMPEG_DIR, FFMPEG_URL, files, checked, progress, "ffmpeg")
     except StemError as problem:
         raise StemError("download", f"ffmpeg could not be downloaded: {problem}") from problem
     for name in files:
-        program = FFMPEG_DIR / name.split("-")[0]  # ffmpeg-darwin-arm64.gz -> ffmpeg
+        program = FFMPEG_DIR / (name.split("-")[0] + EXE)  # ffmpeg-darwin-arm64.gz -> ffmpeg
         part = program.with_suffix(".part")
         with gzip.open(FFMPEG_DIR / name) as packed, open(part, "wb") as out:
             shutil.copyfileobj(packed, out)
