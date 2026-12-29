@@ -70,7 +70,9 @@ struct GuitarPartsView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             Text(model.guitarBy == "model"
-                 ? model.t("Model yang dilatih mengenali gitar melodi. Sekitar satu menit per lagu.", "A model trained to hear a lead guitar. About a minute per song.")
+                 ? model.t("Model yang dilatih mengenali gitar melodi.", "A model trained to hear a lead guitar.")
+                   + (best.slow == true ? model.t(" Beberapa menit per lagu di Mac ini.", " A few minutes per song on this Mac.")
+                                        : model.t(" Sekitar satu menit per lagu.", " About a minute per song."))
                    + (best.ready ? "" : model.t(" Unduhan 337 MB saat pertama kali.", " Downloads 337 MB the first time."))
                    + model.t(" Lisensinya belum pasti, jadi pakai untuk keperluan pribadi saja.", " Its licence is unverified, so keep it to personal use.")
                  : model.t("Menurut posisi di stereo: cepat, paling cocok untuk ritem gitar di kiri dan kanan dengan solo di tengah.",
@@ -93,8 +95,9 @@ struct KickView: View {
         if let drumsep = model.kickModel, model.song?.kick == false {
             Divider()
             SideSection(title: "Kick") {
-                Text(model.t("Pisahkan kick dari drum menjadi trek sendiri. Sekitar satu menit.",
-                             "Split the kick off the drums into a track of its own. About a minute.")
+                Text(model.t("Pisahkan kick dari drum menjadi trek sendiri.", "Split the kick off the drums into a track of its own.")
+                     + (drumsep.slow == true ? model.t(" Beberapa menit di Mac ini.", " A few minutes on this Mac.")
+                                             : model.t(" Sekitar satu menit.", " About a minute."))
                      + (drumsep.ready ? "" : model.t(" Unduhan 437 MB saat pertama kali.", " Downloads 437 MB the first time."))
                      + model.t(" Lisensi DrumSep tidak diketahui, jadi pakai untuk keperluan pribadi saja.",
                                " DrumSep's licence is unknown, so keep it to personal use."))

@@ -29,7 +29,7 @@ A native Mac app that splits a song into stems (drums, bass, vocals, guitar, pia
 
 Everything it needs is inside (its own Python and splitting engine), except the models: the standard one (about 105 MB) is downloaded the first time you split a song, and the optional ones the first time you choose them. Songs from a URL need nothing more: the first one downloads ffmpeg once (about 40 MB), the same way, to convert each site's best audio to WAV. If that download fails, YouTube songs still come in, as the M4A audio YouTube offers.
 
-On an Intel Mac with an AMD Radeon (15" and 16" MacBook Pro, iMac, iMac Pro, Mac Pro), StemSplitterZ splits on that GPU: a 4-minute song in about 30 seconds with the standard model, and in about 6 minutes with High quality (a MacBook Pro 16" 2019 with a Radeon Pro 5500M). Other Intel Macs split on the processor, about as long as the song itself, and are not offered High quality. The kick and lead stems need Apple silicon; tabs work on every Mac.
+On an Intel Mac with an AMD Radeon (15" and 16" MacBook Pro, iMac, iMac Pro, Mac Pro), StemSplitterZ splits on that GPU: a 4-minute song in about 30 seconds with the standard model, and in about 6 minutes with High quality (a MacBook Pro 16" 2019 with a Radeon Pro 5500M). The kick and the lead guitar (AI model) can be split off there too, in a few minutes each. Other Intel Macs split on the processor, about as long as the song itself, and are not offered High quality, the kick or the AI lead model (the stereo lead split works everywhere). Tabs work on every Mac.
 
 ### From the source code
 
@@ -53,7 +53,7 @@ Choose a file or drop it on the window (WAV, FLAC, MP3, M4A, OGG or AIFF, up to 
 - **Standard (fast)**: `htdemucs_6s`. The default, and the only choice on Intel Macs without an AMD GPU.
 - **High quality (BS-RoFormer SW)**, on Apple silicon (MLX) and on Intel Macs with an AMD GPU (PyTorch on Metal, `roformer.py`, giving the same stems). Clearly cleaner stems, most of all guitar and piano, but slower: about 1.7× realtime on an M1 Pro, about 1.5× the song's length on a Radeon Pro 5500M. If a GPU runs out of memory for it, it is not offered on that Mac again. The 699 MB model is downloaded the first time it is used, from one pinned revision of [ssmall256/mlx-audio-separator](https://huggingface.co/ssmall256/mlx-audio-separator), and checked against its published SHA-256.
 
-### Kick and lead guitar as stems of their own (Apple silicon)
+### Kick and lead guitar as stems of their own (Apple silicon, or an Intel Mac with an AMD GPU)
 
 - **Separate the kick from the drums**: after a song is split, DrumSep splits the kick off the drums, in about a minute.
 - **Separate lead and rhythm guitar**: after a song is split, an AI model splits the lead off the guitar, which becomes the rhythm guitar, in about a minute.
