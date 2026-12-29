@@ -1,22 +1,26 @@
 """Runs the splitting model.
 
-htdemucs_6s: MLX on Apple silicon, PyTorch on Intel Macs. The default.
-bs-roformer-sw: BS-RoFormer SW on MLX, Apple silicon only. Clearer stems, slower,
-and 699 MB fetched the first time it is chosen. Its weights' licence is unknown.
+htdemucs_6s: MLX on Apple silicon, PyTorch on Intel Macs (on an AMD GPU where there is one). The default.
+bs-roformer-sw: BS-RoFormer SW on MLX on Apple silicon, or in PyTorch on an Intel Mac's AMD GPU. Clearer stems,
+slower, and 699 MB fetched the first time it is chosen. Its weights' licence is unknown.
 """
 import hashlib
 import importlib.util
 import json
+import logging
 import math
 import os
 import platform
+import subprocess
 import sys
+from functools import lru_cache
 import urllib.request
 
 import numpy as np
 
 from . import STEMS, paths
 
+log = logging.getLogger("stemsplitterz")
 MODEL = "htdemucs_6s"
 OVERLAP = 0.25
 MODELS = ("htdemucs_6s", "bs-roformer-sw")
@@ -42,6 +46,49 @@ def default_engine() -> str:
     if forced:
         return forced
     return "mlx" if sys.platform == "darwin" and platform.machine() == "arm64" else "torch"
+
+
+# A Mac whose AMD GPU ran out of memory for High quality: it is not offered there again.
+GPU_TOO_SMALL = SW_DIR / ".gpu-too-small"
+
+
+@lru_cache(maxsize=None)
+def radeon() -> bool:
+    """An Intel Mac with an AMD Radeon, the GPU PyTorch's Metal backend supports on Intel Macs (Intel's own
+    graphics may run Metal, but slowly and unsupported). SSZ_GPU=0 says no, SSZ_GPU=1 yes (for tests)."""
+    forced = os.environ.get("SSZ_GPU")
+    if forced in ("0", "1"):
+        return forced == "1"
+    if default_engine() != "torch" or sys.platform != "darwin":
+        return False
+    try:
+        found = subprocess.run(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"],
+                               capture_output=True, text=True, timeout=20).stdout
+        gpus = json.loads(found).get("SPDisplaysDataType", [])
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return any("radeon" in g.get("sppci_model", "").lower() or "amd" in g.get("spdisplays_vendor", "").lower()
+               for g in gpus)
+
+
+@lru_cache(maxsize=None)
+def gpu():
+    """PyTorch's Metal device on an Intel Mac's AMD GPU, if one is there and works; None: the processor."""
+    if not radeon():
+        return None
+    import torch
+    try:
+        if not torch.backends.mps.is_available():
+            return None
+        (torch.ones(4, device="mps") * 2).cpu()
+    except Exception as problem:  # there, but not working
+        log.warning("The GPU does not work, the processor instead: %s", problem)
+        return None
+    return torch.device("mps")
+
+
+def _out_of_memory(problem: Exception) -> bool:
+    return isinstance(problem, RuntimeError) and "out of memory" in str(problem)
 
 
 class MLXEngine:
@@ -82,12 +129,15 @@ class MLXEngine:
 
 
 class TorchEngine:
-    label = "PyTorch (CPU)"
-
     def __init__(self):
         from demucs.pretrained import get_model
         self.model = get_model(MODEL)
         self.sources = list(self.model.sources)
+        self.device = gpu() or "cpu"
+
+    @property
+    def label(self):
+        return "PyTorch (CPU)" if self.device == "cpu" else "PyTorch (AMD GPU)"
 
     def run(self, mix: np.ndarray, step, level=None) -> dict:
         import contextlib
@@ -100,7 +150,7 @@ class TorchEngine:
         wav = torch.from_numpy(mix)
         # Pieces of one song share the whole song's level.
         mean, std = level or (wav.mean(), wav.mean(0).std() + 1e-8)
-        options = dict(shifts=0, split=True, overlap=OVERLAP, device="cpu")
+        options = dict(shifts=0, split=True, overlap=OVERLAP, device=self.device)
         if "callback" in inspect.signature(apply.apply_model).parameters:  # demucs 4.1
             def callback(info):
                 if info["state"] == "end":
@@ -110,9 +160,21 @@ class TorchEngine:
         else:  # demucs 4.0.1, on Intel Macs: its progress bar, counted instead of drawn
             options["progress"] = True
             follow = _Progress(step)
-        with torch.no_grad(), (follow.borrowing(apply) if follow else contextlib.nullcontext()):
-            out = apply.apply_model(self.model, ((wav - mean) / std)[None], **options)[0]
-        return dict(zip(self.sources, (out * std + mean).numpy()))
+        try:
+            with torch.no_grad(), (follow.borrowing(apply) if follow else contextlib.nullcontext()):
+                out = apply.apply_model(self.model, ((wav - mean) / std)[None], **options)[0]
+        except Exception as problem:
+            if self.device == "cpu" or not _out_of_memory(problem):
+                raise
+            log.warning("The GPU ran out of memory; the processor from now on")
+            torch.mps.empty_cache()
+            self.device = "cpu"
+            self.model.cpu()
+            return self.run(mix, step, level)
+        finally:
+            if self.device != "cpu":
+                torch.mps.empty_cache()  # Metal keeps what it used otherwise, and the next piece needs it
+        return dict(zip(self.sources, (out * std + mean).cpu().numpy()))
 
 
 class _Progress:
@@ -266,13 +328,60 @@ class RoformerEngine:
         return dict(zip(self.sources, result))
 
 
+class TorchRoformerEngine:
+    """BS-RoFormer SW in PyTorch, on an Intel Mac's AMD GPU (on its processor it would take 20 minutes a song)."""
+    label = "BS-RoFormer SW, PyTorch (AMD GPU)"
+
+    def __init__(self, fetching=None):
+        fetch_sw(fetching)
+        from . import roformer
+        self.device = gpu()
+        config = json.loads((SW_DIR / "config.json").read_text())
+        model = roformer.BSRoformer(config["model"])
+        model.load_state_dict(roformer.read_safetensors(SW_DIR / "model.safetensors"), strict=True)
+        self.model = model.eval().to(self.device)
+        self.chunk, self.overlap = config["audio"]["chunk_size"], config["inference"]["num_overlap"]
+        self.sources = list(config["training"]["instruments"])
+
+    def run(self, mix: np.ndarray, step, level=None) -> dict:
+        import torch
+
+        def forward(pieces):
+            with torch.no_grad():
+                out = self.model(torch.from_numpy(pieces)).numpy()
+            torch.mps.empty_cache()
+            return out
+
+        try:
+            result = demix(np.ascontiguousarray(mix, dtype=np.float32), forward, self.chunk, self.overlap,
+                           lambda fraction: step(min(fraction, 0.98)))
+        except Exception as problem:
+            if not _out_of_memory(problem):
+                raise
+            torch.mps.empty_cache()
+            GPU_TOO_SMALL.touch()
+            from .audio import StemError
+            raise StemError("gpu_memory", "the GPU has not enough memory for BS-RoFormer SW") from problem
+        return dict(zip(self.sources, result))
+
+
+def high_quality() -> bool:
+    """BS-RoFormer SW runs here: MLX on Apple silicon, or an AMD GPU on an Intel Mac that has not run out."""
+    kind = default_engine()
+    if kind == "mlx":
+        return importlib.util.find_spec("mlx_audio_separator") is not None
+    return kind == "fake" or (kind == "torch" and radeon() and not GPU_TOO_SMALL.exists())
+
+
 def models() -> list:
     """What this Mac can split with, and whether it is on disk yet."""
     kind = default_engine()
+    # The kick and lead models run on MLX only, so far.
     sw = kind == "fake" or (kind == "mlx" and importlib.util.find_spec("mlx_audio_separator") is not None)
     from . import drums, guitar, tabs
     return [{"id": "htdemucs_6s", "available": True, "ready": True},
-            {"id": "bs-roformer-sw", "available": sw, "ready": kind == "fake" or sw_ready()},
+            {"id": "bs-roformer-sw", "available": high_quality(), "ready": kind == "fake" or sw_ready(),
+             "slow": kind == "torch"},
             {"id": "lead-rhythm", "available": sw, "ready": kind == "fake" or guitar.lead_ready()},
             {"id": "drumsep", "available": sw, "ready": kind == "fake" or drums.kick_ready()},
             {"id": "notes", "available": kind == "fake" or tabs.available(), "ready": kind == "fake" or tabs.ready()}]
@@ -302,10 +411,12 @@ def load(model=MODEL, fetching=None):
     if kind == "fake":
         return ToneEngine()
     if model == "bs-roformer-sw":
-        if kind != "mlx":
+        if kind == "mlx":
+            return RoformerEngine(fetching)
+        if gpu() is None or not high_quality():
             from .audio import StemError
-            raise StemError("model", "BS-RoFormer SW needs Apple silicon")
-        return RoformerEngine(fetching)
+            raise StemError("model", "BS-RoFormer SW needs Apple silicon or an AMD GPU")
+        return TorchRoformerEngine(fetching)
     engine = {"mlx": MLXEngine, "torch": TorchEngine}[kind]()
     paths.READY.touch()
     return engine

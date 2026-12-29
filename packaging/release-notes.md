@@ -4,9 +4,10 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
 
 ## New in 1.1.0
 
-- **Intel Macs.** StemSplitterZ now comes as a DMG for Intel Macs too. The standard model splits on the
-  processor there, so a song takes about as long as the song itself (Apple silicon takes seconds). Tabs work
-  there too; the High quality model and the kick and lead stems need Apple silicon, so they aren't offered.
+- **Intel Macs.** StemSplitterZ now comes as a DMG for Intel Macs too (macOS 14 or later). On one with an AMD
+  Radeon (15" and 16" MacBook Pro, iMac, iMac Pro, Mac Pro) it splits on that GPU: a 4-minute song in about
+  30 seconds, or about 6 minutes with High quality. Other Intel Macs split on the processor, about as long as
+  the song, without High quality. Tabs work on every Mac; the kick and lead stems need Apple silicon.
 - **A tested yt-dlp.** The downloader for songs from a URL is now a fixed version (yt-dlp 2026.12.12), tried
   with YouTube before the release, instead of whatever was newest on the day the app was built.
 

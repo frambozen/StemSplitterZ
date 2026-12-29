@@ -1759,6 +1759,8 @@ final class AppModel: ObservableObject {
         case "empty": return t("File ini tidak berisi audio.", "This file has no audio in it.")
         case "unreadable": return t("Lagu ini tidak bisa dibaca. File mungkin rusak atau dilindungi DRM.", "This song can't be read. The file may be damaged or DRM-protected.")
         case "model": return t("Model belum bisa dimuat. Sambungkan internet untuk mengunduhnya, lalu coba lagi.", "The model couldn't be loaded. Connect to the internet to download it, then try again.")
+        case "gpu_memory": return t("Memori kartu grafis Mac ini tidak cukup untuk Kualitas tinggi. Pakai Standar; pilihan Kualitas tinggi disembunyikan mulai sekarang.",
+                                    "This Mac's graphics card hasn't enough memory for High quality. Use Standard; High quality won't be offered from now on.")
         case "memory": return t("Memori tidak cukup. Tutup aplikasi lain atau pakai lagu yang lebih pendek.", "Not enough memory. Close other apps or use a shorter song.")
         case "silent_mix": return t("Semua stem dibisukan. Nyalakan minimal satu stem.", "Every stem is muted. Turn on at least one.")
         case "not_found": return t("Lagu ini sudah tidak ada di folder hasil.", "This song is no longer in the output folder.")

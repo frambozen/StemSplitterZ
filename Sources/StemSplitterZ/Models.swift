@@ -24,6 +24,8 @@ struct ModelOption: Decodable {
     let id: String
     let available: Bool
     let ready: Bool
+    /// Much slower on this Mac than on Apple silicon (an Intel Mac's GPU).
+    let slow: Bool?
 }
 
 struct SongItem: Decodable, Identifiable {
