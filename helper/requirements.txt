@@ -2,7 +2,7 @@ numpy
 soundfile==0.14.0
 soxr
 python-stretch==0.3.1
-yt-dlp
+yt-dlp==2026.12.12   # tried with YouTube before each release: packaging/check-yt-dlp.sh
 # Apple silicon: MLX on the GPU. engine.py relies on this exact version.
 demucs-mlx==1.6.1; sys_platform == "darwin" and platform_machine == "arm64"
 # Apple silicon, optional "High quality" model: BS-RoFormer SW on MLX. engine.py relies on this version.

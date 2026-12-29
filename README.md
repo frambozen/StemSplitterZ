@@ -164,9 +164,12 @@ Sources/CStemSplitterZAudio/           helper/stemsplitterz/
 PY="$HOME/Library/Application Support/StemSplitterZ/venv/bin/python"
 "$PY" -m pip install pytest && "$PY" -m pytest        # engine, helper, and that app and helper agree
 cd helper && "$PY" -m stemsplitterz selftest          # the real model on a synthetic song
+bash packaging/check-yt-dlp.sh                         # the app's yt-dlp still downloads from YouTube; a newer one?
 ```
 
 `.github/workflows/macos.yml` compiles the app, runs these and starts it on a GitHub-hosted Mac.
+
+yt-dlp is pinned in `helper/requirements.txt` to a version that has been tried, and the app never updates it itself: a new yt-dlp could break downloads in every copy at once. `.github/workflows/yt-dlp.yml` runs `check-yt-dlp.sh` every Monday: it fails when the pinned yt-dlp no longer downloads from YouTube, and warns when a newer one does. A newer one is then pinned by hand and shipped with a release.
 
 ## Limits
 
@@ -175,7 +178,7 @@ cd helper && "$PY" -m stemsplitterz selftest          # the real model on a synt
 - Chords: on 12 generated test songs, root and major/minor were right 93% of the time on average, and 56% on the one with distorted power chords. Expect less on real recordings.
 - Tempo marks may fall a few bars from where a transcriber puts them, and a sudden change where neither drums nor bass play may be missed. A slow, free ending after a double-time part (Black Parade's last bars, at 86) stays in the fast count. For songs split before this, **Detect again** finds the slowdown at the end, a drumless intro's beats and double-time parts.
 - Hand percussion (congas, shakers) cannot be split off; it stays with the drums.
-- A URL download fails if the network or a DNS filter blocks the site's media servers (for YouTube, `googlevideo.com`); the log says why. YouTube also refuses a download now and then for a few moments (HTTP 403): StemSplitterZ tries twice more, after 3 and 8 seconds, before giving up; if it still fails, try again a little later.
+- A URL download fails if the network or a DNS filter blocks the site's media servers (for YouTube, `googlevideo.com`); the log says why. YouTube also refuses a download now and then for a few moments (HTTP 403): StemSplitterZ tries twice more, after 3 and 8 seconds, before giving up; if it still fails, try again a little later. When YouTube changes in a way that breaks yt-dlp, downloads stop until a StemSplitterZ release with a newer yt-dlp.
 - The app is signed only for this Mac. Sharing a ready-made copy needs an Apple Developer ID.
 
 ## Roadmap
