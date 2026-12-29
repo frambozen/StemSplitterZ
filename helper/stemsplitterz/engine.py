@@ -90,22 +90,56 @@ class TorchEngine:
         self.sources = list(self.model.sources)
 
     def run(self, mix: np.ndarray, step, level=None) -> dict:
+        import contextlib
+        import inspect
+
         import torch
-        from demucs.apply import apply_model
+        from demucs import apply
 
         length = mix.shape[1]
-
-        def callback(info):
-            if info["state"] == "end":
-                step(min(info["segment_offset"] / length, 0.98))
-
         wav = torch.from_numpy(mix)
         # Pieces of one song share the whole song's level.
         mean, std = level or (wav.mean(), wav.mean(0).std() + 1e-8)
-        with torch.no_grad():
-            out = apply_model(self.model, ((wav - mean) / std)[None], shifts=0, split=True,
-                              overlap=OVERLAP, device="cpu", callback=callback)[0]
+        options = dict(shifts=0, split=True, overlap=OVERLAP, device="cpu")
+        if "callback" in inspect.signature(apply.apply_model).parameters:  # demucs 4.1
+            def callback(info):
+                if info["state"] == "end":
+                    step(min(info["segment_offset"] / length, 0.98))
+            options["callback"] = callback
+            follow = None
+        else:  # demucs 4.0.1, on Intel Macs: its progress bar, counted instead of drawn
+            options["progress"] = True
+            follow = _Progress(step)
+        with torch.no_grad(), (follow.borrowing(apply) if follow else contextlib.nullcontext()):
+            out = apply.apply_model(self.model, ((wav - mean) / std)[None], **options)[0]
         return dict(zip(self.sources, (out * std + mean).numpy()))
+
+
+class _Progress:
+    """demucs 4.0.1 shows progress only through tqdm: while splitting, its tqdm is this, which hands each piece
+    done to `step` as a fraction instead of drawing a bar."""
+
+    def __init__(self, step):
+        self.step = step
+
+    def tqdm(self, pieces, **_):
+        pieces = list(pieces)
+        for done, piece in enumerate(pieces, 1):
+            yield piece
+            self.step(min(done / max(len(pieces), 1), 0.98))
+
+    def borrowing(self, module):
+        """While in use, `module`'s tqdm is this."""
+        import contextlib
+
+        @contextlib.contextmanager
+        def borrowed():
+            real, module.tqdm = module.tqdm, self
+            try:
+                yield
+            finally:
+                module.tqdm = real
+        return borrowed()
 
 
 def sw_ready() -> bool:

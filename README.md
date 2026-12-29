@@ -21,13 +21,15 @@ A native Mac app that splits a song into stems (drums, bass, vocals, guitar, pia
 
 ## Install
 
-### The easy way: a DMG (Apple silicon)
+### The easy way: a DMG
 
-1. Download `StemSplitterZ-<version>.dmg` from the [Releases](../../releases) page.
+1. From the [Releases](../../releases) page, download `StemSplitterZ-<version>-apple-silicon.dmg` for a Mac with an M1 or later, or `StemSplitterZ-<version>-intel.dmg` for an Intel Mac (Apple menu › About This Mac says which).
 2. Open it and drag **StemSplitterZ** onto **Applications**.
 3. Open StemSplitterZ. The first time, macOS says it cannot verify the app, because it is not signed with a paid Apple Developer ID: click **Done**, open **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to StemSplitterZ, then confirm. After that it opens normally.
 
-Everything it needs is inside (its own Python and splitting engine), except the models: the standard one (about 105 MB) is downloaded the first time you split a song, and the optional ones the first time you choose them. Songs from a URL need nothing more: the first one downloads ffmpeg once (about 40 MB), the same way, to convert each site's best audio to WAV. If that download fails, YouTube songs still come in, as the M4A audio YouTube offers. Intel Macs use the steps below.
+Everything it needs is inside (its own Python and splitting engine), except the models: the standard one (about 105 MB) is downloaded the first time you split a song, and the optional ones the first time you choose them. Songs from a URL need nothing more: the first one downloads ffmpeg once (about 40 MB), the same way, to convert each site's best audio to WAV. If that download fails, YouTube songs still come in, as the M4A audio YouTube offers.
+
+On an Intel Mac the standard model splits on the processor, much more slowly than on Apple silicon (about as long as the song itself, where Apple silicon takes seconds), and the High quality model, the kick and lead stems and the tabs are not available: they need Apple silicon.
 
 ### From the source code
 
@@ -180,8 +182,7 @@ cd helper && "$PY" -m stemsplitterz selftest          # the real model on a synt
 
 ## Roadmap
 
-1. **Intel Macs, as a DMG:** a ready-to-open DMG for Intel Macs too, splitting with PyTorch on the CPU. The High quality model, the kick and lead stems and the tabs need Apple silicon, as they do now. Intel Macs can already install from the source code.
-2. **Windows:** the helper is mostly portable; the models need PyTorch or ONNX versions instead of MLX, the playback engine a Windows audio layer, and the windows a new interface.
+**Windows:** the helper is mostly portable; the models need PyTorch or ONNX versions instead of MLX, the playback engine a Windows audio layer, and the windows a new interface.
 
 ## Third-party components
 
