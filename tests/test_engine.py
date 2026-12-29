@@ -1,5 +1,6 @@
 """Measures the C playback engine sample by sample. Runs on macOS and Linux."""
 import ctypes as C
+import platform
 import subprocess
 import sys
 import tempfile
@@ -18,8 +19,9 @@ TMP = Path(tempfile.mkdtemp())
 
 def build():
     lib = TMP / "libssz.so"
-    extra = ["-framework", "CoreAudio", "-framework", "AudioToolbox", "-framework", "CoreFoundation"] \
-        if sys.platform == "darwin" else ["-D_GNU_SOURCE", "-lm", "-lpthread"]
+    # The chip this Python runs as, which is x86_64 under Rosetta, where cc on its own builds for arm64.
+    extra = ["-arch", platform.machine(), "-framework", "CoreAudio", "-framework", "AudioToolbox",
+             "-framework", "CoreFoundation"] if sys.platform == "darwin" else ["-D_GNU_SOURCE", "-lm", "-lpthread"]
     subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-fPIC", "-shared", f"-I{SRC}/include",
                     *map(str, SRC.glob("*.c")), "-o", str(lib), *extra], check=True)
     x = C.CDLL(str(lib))
