@@ -1256,12 +1256,36 @@ def test_gpu_models_on_an_intel_mac_only_with_a_working_amd_gpu(monkeypatch):
     assert not any(offered["0"][m]["available"] for m in gpu_models)
     assert all(offered["1"][m]["available"] and offered["1"][m]["slow"] for m in gpu_models)
     assert offered["1"]["notes"]["available"] == offered["0"]["notes"]["available"]  # tabs need no GPU
-    engine.SW_DIR.mkdir(parents=True, exist_ok=True)
-    (engine.SW_DIR / engine.TOO_SMALL).touch()  # High quality ran out of graphics memory once
+    engine.GPU_DIR.mkdir(parents=True, exist_ok=True)
+    (engine.GPU_DIR / "bs-roformer-sw.unusable").touch()  # High quality failed on this GPU once
     now = {m["id"]: m["available"] for m in engine.models()}
     assert not now["bs-roformer-sw"] and now["lead-rhythm"] and now["drumsep"]
-    (engine.SW_DIR / engine.TOO_SMALL).unlink()
+    (engine.GPU_DIR / "bs-roformer-sw.unusable").unlink()
     engine.radeon.cache_clear()
+
+
+def test_a_model_that_fails_or_crashes_on_the_gpu_is_not_offered_again(monkeypatch):
+    from stemsplitterz import audio, engine
+    monkeypatch.setattr(engine, "GPU_DIR", ROOT / "gpu-trials")
+    # A whole run: it works there, and stays offered.
+    with engine.trial("drumsep", "DrumSep"):
+        pass
+    assert (engine.GPU_DIR / "drumsep.works").exists() and engine.gpu_usable("drumsep")
+    # Cancelled halfway: not the model's fault.
+    with pytest.raises(engine.Cancelled):
+        with engine.trial("lead-rhythm", "Lead"):
+            raise engine.Cancelled()
+    assert engine.gpu_usable("lead-rhythm") and not (engine.GPU_DIR / "lead-rhythm.trying").exists()
+    # Any failure on the GPU, not only running out of memory.
+    with pytest.raises(audio.StemError) as failed:
+        with engine.trial("bs-roformer-sw", "High quality"):
+            raise RuntimeError("MPS backend out of memory")
+    assert failed.value.code == "gpu" and not engine.gpu_usable("bs-roformer-sw")
+    # The helper stopped in the middle of a first run: once may be the app quitting, twice is a crash.
+    (engine.GPU_DIR / "htdemucs_6s.trying").write_text("1")
+    assert engine.gpu_usable("htdemucs_6s")
+    (engine.GPU_DIR / "htdemucs_6s.trying").write_text("2")
+    assert not engine.gpu_usable("htdemucs_6s")
 
 
 def test_pytorch_roformer_in_parts_splits_as_all_at_once_and_reads_its_weights(tmp_path, monkeypatch):

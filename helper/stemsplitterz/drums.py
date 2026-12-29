@@ -81,12 +81,12 @@ class TorchKickModel:
         model = mdx23c.TfcTdfNet(config)
         weights = checkpoint.load(KICK_DIR / KICK_WEIGHTS)
         model.load_state_dict({k: torch.from_numpy(v) for k, v in weights.items()}, strict=True)  # all, or none
-        self.model, self.chunk = model.eval().to(engine.gpu()), config["audio"]["chunk_size"]
+        self.model, self.chunk = model.eval(), config["audio"]["chunk_size"]  # onto the GPU in kick()
         self.index = list(config["training"]["instruments"]).index("kick")
 
     def kick(self, drums: np.ndarray, step=None) -> np.ndarray:
         import torch
-        from .engine import demix, within_gpu_memory
+        from .engine import demix, gpu, trial
 
         def forward(pieces):
             with torch.no_grad():
@@ -94,8 +94,9 @@ class TorchKickModel:
             torch.mps.empty_cache()
             return out
 
-        return within_gpu_memory(KICK_DIR, "DrumSep", lambda: demix(
-            np.ascontiguousarray(drums, dtype=np.float32), forward, self.chunk, KICK_OVERLAP, step)[0])
+        with trial("drumsep", "DrumSep"):
+            self.model.to(gpu())
+            return demix(np.ascontiguousarray(drums, dtype=np.float32), forward, self.chunk, KICK_OVERLAP, step)[0]
 
 
 def model(fetching=None):

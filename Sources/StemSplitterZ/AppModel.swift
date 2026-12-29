@@ -1750,6 +1750,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// After a model failed on this Mac's GPU: what the helper offers now, so its choices disappear at once.
+    func recheckModels() async {
+        guard let fresh: Hello = try? await helper.ask("hello") else { return }
+        hello = fresh
+        if highQuality == nil { splitModel = "htdemucs_6s" }
+    }
+
     private func message(_ error: Error) -> String {
         switch (error as? Helper.Failure)?.code {
         case "download": return t("URL ini tidak bisa diunduh. Periksa kembali URL-nya.", "This URL couldn't be downloaded. Check the URL and try again.")
@@ -1759,8 +1766,10 @@ final class AppModel: ObservableObject {
         case "empty": return t("File ini tidak berisi audio.", "This file has no audio in it.")
         case "unreadable": return t("Lagu ini tidak bisa dibaca. File mungkin rusak atau dilindungi DRM.", "This song can't be read. The file may be damaged or DRM-protected.")
         case "model": return t("Model belum bisa dimuat. Sambungkan internet untuk mengunduhnya, lalu coba lagi.", "The model couldn't be loaded. Connect to the internet to download it, then try again.")
-        case "gpu_memory": return t("Memori kartu grafis Mac ini tidak cukup untuk model ini, jadi model ini tidak ditawarkan lagi di Mac ini.",
-                                    "This Mac's graphics card hasn't enough memory for this model, so it won't be offered on this Mac again.")
+        case "gpu":
+            Task { await recheckModels() }
+            return t("Kartu grafis Mac ini tidak bisa menjalankan model ini, jadi model ini tidak ditawarkan lagi di Mac ini.",
+                     "This Mac's graphics card couldn't run this model, so it won't be offered on this Mac again.")
         case "memory": return t("Memori tidak cukup. Tutup aplikasi lain atau pakai lagu yang lebih pendek.", "Not enough memory. Close other apps or use a shorter song.")
         case "silent_mix": return t("Semua stem dibisukan. Nyalakan minimal satu stem.", "Every stem is muted. Turn on at least one.")
         case "not_found": return t("Lagu ini sudah tidak ada di folder hasil.", "This song is no longer in the output folder.")

@@ -136,11 +136,11 @@ class TorchLeadModel:
         model = roformer.MelBandRoformer(config["model"])
         weights = checkpoint.load(LEAD_DIR / LEAD_WEIGHTS)
         model.load_state_dict({k: torch.from_numpy(v) for k, v in weights.items()}, strict=True)  # all, or none
-        self.model, self.chunk = model.eval().to(engine.gpu()), config["audio"]["chunk_size"]
+        self.model, self.chunk = model.eval(), config["audio"]["chunk_size"]  # onto the GPU in lead()
 
     def lead(self, stem: np.ndarray, step=None) -> np.ndarray:
         import torch
-        from .engine import demix, within_gpu_memory
+        from .engine import demix, gpu, trial
 
         def forward(pieces):
             with torch.no_grad():
@@ -148,8 +148,9 @@ class TorchLeadModel:
             torch.mps.empty_cache()
             return out
 
-        return within_gpu_memory(LEAD_DIR, "the lead/rhythm model", lambda: demix(
-            np.ascontiguousarray(stem, dtype=np.float32), forward, self.chunk, LEAD_OVERLAP, step)[0])
+        with trial("lead-rhythm", "The lead/rhythm model"):
+            self.model.to(gpu())
+            return demix(np.ascontiguousarray(stem, dtype=np.float32), forward, self.chunk, LEAD_OVERLAP, step)[0]
 
 
 def lead_model(fetching=None):
