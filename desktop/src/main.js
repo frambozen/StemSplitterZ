@@ -36,6 +36,11 @@ let tempoPoint = null;    // a new tempo being set by hand: { bar, t, bpm, until
 let previewTimer = null;
 let taps = [], tapTimer = null;
 let recorder = null, recordingCue = null;
+const CODES = [...STEMS, "click", "cue"]; // how the settings name each source's outputs
+let routes = {};          // a source's outputs, where not 1-2
+let devices = [], deviceChoice = "", openDevice = null, seenChanges = -1, outputs = 0;
+let splittingKick = false, splittingGuitar = false, kickProgress = null, leadProgress = null;
+let guitarBy = "model", testTimer = null;
 
 // ---- words, in English and Indonesian, as the Mac app has them
 const WORDS = {
@@ -89,6 +94,13 @@ const WORDS = {
   "fix.one": ["Ini ketukan 1", "This is beat 1"],
   "fix.tap": ["Ketuk tempo", "Tap tempo"],
   "fix.perBar": ["Ketukan per bar", "Beats per bar"],
+  "guitar": ["Gitar melodi dan ritem", "Guitar lead and rhythm"],
+  "guitar.merge": ["Gabungkan menjadi satu gitar", "Merge into one guitar"],
+  "guitar.again": ["Kurang bersih? Pisahkan lagi:", "Not clean enough? Split again:"],
+  "guitar.model": ["Model AI", "AI model"],
+  "outputs": ["Output audio", "Audio outputs"],
+  "outputs.all": ["Semua ke 1–2", "Everything to 1–2"],
+  "outputs.test": ["Tes output", "Test outputs"],
   "fix.chords": ["Perbaiki akor", "Fix the chords"],
   "fix.here": ["Akor di posisi ini", "Chord at this point"],
   "fix.new": ["Mulai akor baru di sini", "Start a new chord here"],
@@ -108,6 +120,9 @@ function translate() {
   for (const el of document.querySelectorAll("[data-t]")) el.textContent = word(el.dataset.t);
   $("url").placeholder = word("start.paste");
   $("sidebarOn").textContent = t("Panel samping", "Sidebar");
+  $("saveMix").textContent = t("Simpan mix ini", "Save this mix");
+  const windows = navigator.userAgent.includes("Windows");
+  $("showFolder").textContent = windows ? t("Buka di Explorer", "Show in Explorer") : t("Buka di Finder", "Show in Finder");
   $("keyMode").options[0].textContent = t("mayor", "major");
   const minutes = hello?.max_minutes ?? 10, size = hello?.max_megabytes ?? 200;
   $("limits").textContent = t(`WAV, FLAC, MP3, M4A, OGG, atau AIFF. Maksimal ${minutes} menit dan ${size} MB.`,
@@ -152,7 +167,7 @@ function show(screen) {
   for (const id of ["start", "splitting", "mixer"]) $(id).hidden = id !== screen;
   const mixing = screen === "mixer";
   $("brand").hidden = mixing;
-  for (const id of ["play", "place", "sidebarOn"]) $(id).hidden = !mixing;
+  for (const id of ["play", "place", "sidebarOn", "saveMix", "showFolder"]) $(id).hidden = !mixing;
 }
 
 // ---- start
@@ -346,6 +361,9 @@ async function finish(name) {
     $("note").textContent = t("Selesai. Stem-stemnya ada di ", "Finished. The stems are in ") + song.folder;
     enterMixer();
     loadWave(name);
+    loadVoices();
+    watchKick(name);
+    watchLead(name);
   } catch (code) {
     problem(message(code));
   }
@@ -407,6 +425,8 @@ async function openSong(name) {
     enterMixer();
     loadWave(name);
     loadVoices();
+    watchKick(name);
+    watchLead(name);
   } catch (code) {
     problem(message(code));
     home();
@@ -435,13 +455,16 @@ function enterMixer() {
   cueView();
   fixBeatView();
   tempoView();
+  guitarView();
+  outputsView();
+  $("saveMix").disabled = $("showFolder").disabled = preview;
   applyLevels();
   requestAnimationFrame(redraw);
 }
 
 // ---- the tracks
 function lanes() {
-  const shown = LANES.filter((i) => (i !== 6 || song.kick) && (i !== 7 || song.lead));
+  const shown = LANES.filter((i) => (i !== 6 || showsKick()) && (i !== 7 || showsLead()));
   $("lanes").replaceChildren(...shown.map((i) => {
     const track = document.createElement("div");
     track.className = "track stem";
@@ -450,8 +473,12 @@ function lanes() {
     track.innerHTML = `<div class="controls">
         <div class="line"><span class="name"></span><span class="grow"></span>
           <button class="switch mute"></button><button class="switch solo">Solo</button></div>
-        <input class="level" type="range" min="0" max="1.5" step="0.01">
-      </div><div class="content"><canvas></canvas></div>`;
+        <div class="levelrow"><input class="level" type="range" min="0" max="1.5" step="0.01"><select class="route" data-source="${i}"></select></div>
+      </div><div class="content"><canvas></canvas><span class="waiting"></span></div>`;
+    // Until the kick or lead is apart, it takes the drums' or guitar's settings when it arrives; set nothing before.
+    const waiting = (i === 6 && !song.kick) || (i === 7 && !song.lead);
+    track.querySelector(".controls").style.opacity = waiting ? ".45" : "";
+    track.querySelector(".controls").style.pointerEvents = waiting ? "none" : "";
     const label = track.querySelector(".name");
     label.textContent = name(i);
     label.style.color = COLORS[i];
@@ -466,6 +493,15 @@ function lanes() {
     seekable(track.querySelector(".content"));
     return track;
   }));
+  waitingText();
+  routeViews();
+}
+
+function waitingText() {
+  for (const track of document.querySelectorAll(".track.stem")) {
+    const i = Number(track.dataset.stem), el = track.querySelector(".waiting");
+    el.textContent = i === 6 && !song.kick ? kickWaiting() : i === 7 && !song.lead ? leadWaiting() : "";
+  }
 }
 
 const toggle = (set, i) => (set.has(i) ? set.delete(i) : set.add(i));
@@ -820,6 +856,10 @@ async function tick() {
     if (now !== tick.cue) { tick.cue = now; rail(); }
     const beat = beatAt(state.position), chord = chordAt(state.position);
     if (beat !== tick.beat || chord !== tick.chord) { tick.beat = beat; tick.chord = chord; chordView(); byHand(); }
+  }
+  if ((tick.frames = (tick.frames ?? 0) + 1) % 30 === 0) { // about twice a second: devices coming and going
+    const changes = await invoke("device_changes");
+    if (changes !== seenChanges) checkDevices();
   }
   requestAnimationFrame(tick);
 }
@@ -1443,6 +1483,331 @@ function tapTempo() {
   }, 1600);
 }
 
+// ---- outputs: a device, and each source's outputs on it (the Mac app's OutputsView and RoutePicker)
+const routeOf = (i) => routes[CODES[i]] ?? [1, 2];
+const isLost = (i) => outputs > 0 && Math.max(...routeOf(i)) > outputs;
+
+function applyRoute(i) {
+  const r = routeOf(i);
+  invoke("route", { source: i, left: r[0], right: r[1] ?? 0 });
+}
+
+function setRoutes(fresh) {
+  routes = Object.fromEntries(Object.entries(fresh).filter(([, r]) => !(r.length === 2 && r[0] === 1 && r[1] === 2)));
+  for (let i = 0; i < 10; i++) applyRoute(i);
+  ask("save_settings", { change: { routes } }).catch(() => {});
+  routeViews();
+}
+
+function routeViews() {
+  const used = Math.max(2, ...CODES.map((_, i) => Math.max(...routeOf(i))));
+  const most = Math.max(2, outputs, used);
+  for (const select of document.querySelectorAll("select.route")) {
+    const i = Number(select.dataset.source), current = routeOf(i);
+    const choices = [];
+    for (let k = 1; k < most; k += 2) choices.push([k, k + 1]);
+    for (let k = 1; k <= most; k++) choices.push([k]);
+    if (!choices.some((c) => c.join() === current.join())) choices.push(current);
+    select.replaceChildren(...choices.map((c) => new Option(c.join("–") + (outputs > 0 && Math.max(...c) > outputs ? " ×" : ""), c.join(","))));
+    select.value = current.join(",");
+    select.classList.toggle("lost", isLost(i));
+    select.setAttribute("aria-label", `Output: ${i < 8 ? name(i) : i === CLICK ? word("click") : word("cues")}`);
+    select.onchange = () => setRoutes({ ...routes, [CODES[i]]: select.value.split(",").map(Number) });
+  }
+  lostView();
+}
+
+function lostView() {
+  const lost = CODES.map((_, i) => i).filter(isLost);
+  $("lost").hidden = !lost.length || !song;
+  if (!lost.length) return;
+  const names = lost.map((i) => (i < 8 ? name(i) : i === CLICK ? word("click") : word("cues"))).join(", ");
+  const parts = [t(`Output untuk ${names} tidak tersambung.`, `The output for ${names} isn't connected.`)];
+  if (lost.some((i) => i >= 8)) parts.push(t("Cue dan metronom dibisukan agar tidak terdengar penonton.", "Cues and metronome are silent, so the audience won't hear them."));
+  if (lost.some((i) => i < 8)) parts.push(t("Stem diputar lewat 1–2.", "Stems play on 1–2."));
+  $("lost").textContent = parts.join(" ");
+}
+
+// Follows the computer as devices come and go; playback carries on where it was.
+async function checkDevices() {
+  seenChanges = await invoke("device_changes");
+  devices = await invoke("devices");
+  const target = devices.find((d) => d.uid === deviceChoice) ?? devices.find((d) => d.default) ?? devices[0];
+  if (target && openDevice && target.uid === openDevice.uid && target.outputs === openDevice.outputs) return outputsView();
+  openDevice = null;
+  if (target) {
+    try { outputs = await invoke("open_device", { uid: target.uid }); openDevice = target; } catch { outputs = 0; }
+  } else outputs = 0;
+  for (let i = 0; i < 10; i++) applyRoute(i);
+  outputsView();
+  routeViews();
+}
+
+function outputsView() {
+  $("outputsCount").textContent = t(`${outputs} tersedia`, `${outputs} available`);
+  const missing = deviceChoice && !devices.some((d) => d.uid === deviceChoice);
+  $("device").replaceChildren(new Option(t("Ikuti output sistem", "Follow the system's output"), ""),
+    ...devices.map((d) => new Option(`${d.name} (${d.outputs})`, d.uid)),
+    ...(missing ? [new Option(t("Tidak tersambung", "Not connected"), deviceChoice)] : []));
+  $("device").value = deviceChoice;
+  $("outputsHelp").textContent = outputs > 2
+    ? t("Setelan panggung memindahkan cue dan metronom ke output 3–4, jadi penonton hanya mendengar musik.",
+        "Stage setup moves cues and metronome to outputs 3–4, so the audience hears only the music.")
+    : t("Perangkat ini punya 2 output. Setelan panggung menaruh cue dan metronom di kiri, musik di kanan.",
+        "This device has 2 outputs. Stage setup puts cues and metronome on the left and music on the right.");
+  $("stage").textContent = outputs > 2 ? t("Setelan panggung (cue + klik ke 3–4)", "Stage setup (cues + click to 3–4)")
+                                       : t("Setelan panggung (cue + klik kiri, musik kanan)", "Stage setup (cues + click left, music right)");
+  $("testOutputs").disabled = outputs === 0;
+}
+
+function stageSetup() {
+  if (outputs >= 3) {
+    const pair = outputs >= 4 ? [3, 4] : [3];
+    setRoutes({ click: pair, cue: pair });
+  } else {
+    setRoutes({ click: [1], cue: [1], ...Object.fromEntries(STEMS.map((s) => [s, [2]])) });
+  }
+}
+
+function testOutputs() {
+  invoke("pause");
+  clearTimeout(testTimer);
+  const next = (output) => {
+    if (output > Math.max(1, outputs)) return note("");
+    note(t(`Bunyi di output ${output}`, `Sound on output ${output}`));
+    invoke("test_output", { output });
+    testTimer = setTimeout(() => next(output + 1), 1100);
+  };
+  next(1);
+}
+
+// ---- a saved mix, and the song's folder
+async function saveMix() {
+  if (!song || preview) return;
+  note(t("Menyimpan mix…", "Saving the mix…"));
+  try {
+    const file = await ask("save_mix", {
+      song: song.song, gains: STEMS.map((_, i) => (heard(i) ? levels[i] : 0)), click: clickOn ? levels[CLICK] : 0,
+      cue: voiceOn ? levels[CUE] : 0, speed: practice.speed, key: practice.key, routes, lang });
+    note(t("Tersimpan: ", "Saved: ") + file);
+  } catch (code) {
+    note(message(code));
+  }
+}
+
+// ---- the kick and the lead guitar, split off after a song is (the Mac app's KickView and GuitarPartsView)
+const model = (id) => (hello?.models ?? []).find((m) => m.id === id && m.available);
+const showsKick = () => song?.kick || splittingKick || song?.planned?.includes("kick") || (preview && hello?.settings?.kick && !!model("drumsep"));
+const showsLead = () => song?.lead || splittingGuitar || song?.planned?.includes("lead") || (preview && hello?.settings?.lead && !!model("lead-rhythm"));
+
+function kickWaiting() {
+  if (preview) return t("Kick dipisahkan setelah lagu selesai dipisahkan.", "The kick is split off after the song is split.");
+  if (!kickProgress) return t("Kick masih di dalam Drum.", "The kick is still in the drums.");
+  return (kickProgress.stage === "fetching" ? t("Mengunduh DrumSep (sekali saja)… ", "Downloading DrumSep (only once)… ")
+                                            : t("Memisahkan kick dari drum… ", "Splitting the kick off the drums… "))
+    + `${Math.round(kickProgress.progress * 100)}%`;
+}
+
+function leadWaiting() {
+  if (preview) return t("Gitar melodi dipisahkan setelah lagu selesai dipisahkan.", "The lead is split off after the song is split.");
+  if (!leadProgress) return t("Gitar melodi masih di dalam Gitar.", "The lead is still in the guitar.");
+  return (leadProgress.stage === "fetching" ? t("Mengunduh model gitar melodi/ritem (sekali saja)… ", "Downloading the lead/rhythm model (only once)… ")
+                                            : t("Memisahkan gitar melodi dan ritem… ", "Splitting the guitar into lead and rhythm… "))
+    + `${Math.round(leadProgress.progress * 100)}%`;
+}
+
+function guitarWarning(found) {
+  return {
+    mono: t("Gitar terdengar sama di kiri dan kanan (satu bagian, atau mix mono), jadi melodi dan ritem sulit dibedakan.",
+            "The guitar sounds the same on both sides (one part, or a mono mix), so lead and rhythm can hardly be told apart."),
+    lead_side: t("Solo tampaknya berada di satu sisi, jadi sebagian besar akan tetap terdengar di Ritem.",
+                 "The solo seems to sit off to one side, so much of it will stay in Rhythm."),
+    no_middle: t("Tidak ada bagian yang berdiri sendiri di tengah, jadi mungkin tidak ada gitar melodi terpisah.",
+                 "Nothing sits alone in the middle, so there may be no separate lead guitar here."),
+  }[found.reason] ?? "";
+}
+
+function guitarView() {
+  $("guitarParts").hidden = $("guitarRule").hidden = preview || !song;
+  if (!song || preview) return;
+  const found = song.guitar_split, split = song.lead && found;
+  $("guitarNote").textContent = split
+    ? (found.suitable ? t("Gitar melodi dan ritem kini dua trek. Solo trek melodi untuk mempelajari solo; bisukan untuk memainkannya sendiri.",
+                          "Lead and rhythm guitar are two tracks now. Solo the lead to learn it; mute it to play it yourself.")
+                        + (found.method === "model" ? t(" Dipisahkan dengan model AI.", " Split with the AI model.") : t(" Dipisahkan menurut stereo.", " Split by the stereo mix."))
+                      : guitarWarning(found))
+    : t("Pisahkan stem gitar menjadi melodi (solo) dan ritem.", "Split the guitar stem into lead (solo) and rhythm.");
+  $("mergeGuitar").hidden = $("againNote").hidden = !split;
+  $("mergeGuitar").disabled = splittingGuitar;
+  $("mergeGuitar").title = t("Gitar melodi dan ritem kembali menjadi satu trek Gitar; bisa dipisahkan lagi kapan saja.",
+                             "Lead and rhythm become one Guitar track again; you can split it again any time.");
+  const best = model("lead-rhythm");
+  $("guitarBy").hidden = $("byNote").hidden = !best;
+  for (const b of $("guitarBy").children) b.setAttribute("aria-checked", b.dataset.by === guitarBy);
+  if (best) {
+    $("byNote").textContent = guitarBy === "model"
+      ? t("Model yang dilatih mengenali gitar melodi.", "A model trained to hear a lead guitar.")
+        + (best.slow ? t(" Beberapa menit per lagu di komputer ini.", " A few minutes per song on this computer.") : t(" Sekitar satu menit per lagu.", " About a minute per song."))
+        + (best.ready ? "" : t(" Unduhan 337 MB saat pertama kali.", " Downloads 337 MB the first time."))
+        + t(" Lisensinya belum pasti, jadi pakai untuk keperluan pribadi saja.", " Its licence is unverified, so keep it to personal use.")
+      : t("Menurut posisi di stereo: cepat, paling cocok untuk ritem gitar di kiri dan kanan dengan solo di tengah.",
+          "By position in the stereo mix: quick, best with rhythm guitars left and right and the solo in the middle.");
+  }
+  $("splitGuitar").textContent = splittingGuitar ? t("Memisahkan…", "Splitting…") : split ? t("Pisahkan lagi", "Split again") : t("Pisahkan gitar", "Split the guitar");
+  $("splitGuitar").disabled = splittingGuitar;
+  const drumsep = model("drumsep");
+  $("kickPanel").hidden = !drumsep || song.kick !== false;
+  if (drumsep) {
+    $("kickPanelNote").textContent = t("Pisahkan kick dari drum menjadi trek sendiri.", "Split the kick off the drums into a track of its own.")
+      + (drumsep.slow ? t(" Beberapa menit di komputer ini.", " A few minutes on this computer.") : t(" Sekitar satu menit.", " About a minute."))
+      + (drumsep.ready ? "" : t(" Unduhan 437 MB saat pertama kali.", " Downloads 437 MB the first time."))
+      + t(" Lisensi DrumSep tidak diketahui, jadi pakai untuk keperluan pribadi saja.", " DrumSep's licence is unknown, so keep it to personal use.");
+    $("splitKick").textContent = splittingKick ? t("Memisahkan…", "Splitting…") : t("Pisahkan kick", "Separate the kick");
+    $("splitKick").disabled = splittingKick;
+  }
+}
+
+async function splitKick() {
+  if (!song || preview || song.kick || splittingKick) return;
+  try {
+    await ask("split_kick", { song: song.song });
+    watchKick(song.song);
+  } catch (code) {
+    problem(code === "empty" ? t("Stem drum lagu ini kosong, jadi tidak ada kick untuk dipisahkan.", "This song's drum stem is silent, so there is no kick to split off.") : message(code));
+  }
+}
+
+async function splitGuitar() {
+  if (!song || preview || splittingGuitar) return;
+  try {
+    await ask("split_guitar", { song: song.song, by: model("lead-rhythm") ? guitarBy : "stereo" });
+    watchLead(song.song, song.lead);
+  } catch (code) {
+    problem(code === "empty" ? t("Stem gitar lagu ini kosong, jadi tidak ada yang bisa dipisahkan.", "This song's guitar stem is silent, so there is nothing to split.") : message(code));
+  }
+}
+
+async function watchKick(name) {
+  if (song?.kick !== false) return;
+  let job;
+  try { job = await ask("kick_status", { song: name }); } catch { return; }
+  // Chosen when the song was split, but cut short (the app quit): it starts again now.
+  if (job.state !== "working" && job.state !== "done" && song?.planned?.includes("kick") && model("drumsep")) {
+    try { job = await ask("split_kick", { song: name }); } catch { return; }
+  }
+  if (job.state === "done") return adoptKick(name); // finished while the song was closed
+  if (job.state !== "working") return;
+  splittingKick = true;
+  try {
+    while (job.state === "working") {
+      if (song?.song !== name) return;
+      kickProgress = { stage: job.stage, progress: job.progress };
+      note(kickWaiting()); waitingText(); guitarView();
+      await new Promise((r) => setTimeout(r, 400));
+      try { job = await ask("kick_status", { song: name }); } catch { return; }
+    }
+  } finally {
+    splittingKick = false;
+    kickProgress = null;
+  }
+  if (song?.song !== name) return;
+  if (job.state === "failed") return note(message(job.error ?? "internal"));
+  adoptKick(name);
+}
+
+// The kick inherits the drums' level, mute, solo and outputs, and takes over with no gap.
+async function adoptKick(name) {
+  try {
+    const fresh = await ask("song", { song: name });
+    if (!fresh.kick || song?.song !== name) return;
+    levels[6] = levels[0];
+    if (muted.has(0)) muted.add(6);
+    if (soloed.has(0)) soloed.add(6);
+    if (!routes.kick && routes.drums) setRoutes({ ...routes, kick: routes.drums });
+    song = { ...song, kick: true, peaks: fresh.peaks };
+    afterStems(name, t("Kick sudah terpisah dari drum.", "The kick is now apart from the drums."), false);
+  } catch { /* the song went away */ }
+}
+
+async function watchLead(name, again = false) {
+  if (!again && song?.lead !== false) return;
+  let job;
+  try { job = await ask("guitar_status", { song: name }); } catch { return; }
+  if (!again && job.state !== "working" && job.state !== "done" && song?.planned?.includes("lead") && model("lead-rhythm") && song?.lead === false) {
+    try { job = await ask("split_guitar", { song: name, by: "model" }); } catch { return; }
+  }
+  if (job.state === "done" && !again) return adoptLead(name, false); // finished while closed
+  if (job.state !== "working") return;
+  splittingGuitar = true;
+  if (!song.lead) lanes(); // the empty Lead guitar track, while it is split off
+  try {
+    while (job.state === "working") {
+      if (song?.song !== name) return;
+      leadProgress = { stage: job.stage, progress: job.progress };
+      note(leadWaiting()); waitingText(); guitarView();
+      await new Promise((r) => setTimeout(r, 400));
+      try { job = await ask("guitar_status", { song: name }); } catch { return; }
+    }
+  } finally {
+    splittingGuitar = false;
+    leadProgress = null;
+  }
+  if (song?.song !== name) return;
+  if (job.state === "failed") { guitarView(); return note(message(job.error ?? "internal")); }
+  adoptLead(name, again);
+}
+
+// The lead is a stem of its own, and the guitar the rhythm; the first time, the lead inherits the guitar's settings.
+async function adoptLead(name, again) {
+  try {
+    const fresh = await ask("song", { song: name });
+    if (!fresh.lead || song?.song !== name) return;
+    if (!again) {
+      levels[7] = levels[3];
+      if (muted.has(3)) muted.add(7);
+      if (soloed.has(3)) soloed.add(7);
+      if (!routes.lead && routes.guitar) setRoutes({ ...routes, lead: routes.guitar });
+    }
+    song = { ...song, lead: true, guitar_split: fresh.guitar_split, peaks: fresh.peaks };
+    const said = fresh.guitar_split && !fresh.guitar_split.suitable ? guitarWarning(fresh.guitar_split)
+      : t("Gitar melodi dan ritem kini terpisah.", "Lead and rhythm guitar are now apart.");
+    afterStems(name, said, again);
+  } catch { /* the song went away */ }
+}
+
+async function mergeGuitar() {
+  if (!song?.lead || preview || splittingGuitar) return;
+  const name = song.song;
+  try {
+    await ask("merge_guitar", { song: name });
+    const fresh = await ask("song", { song: name });
+    if (song?.song !== name) return;
+    muted.delete(7); soloed.delete(7);
+    song = { ...song, lead: false, guitar_split: null, planned: fresh.planned, peaks: fresh.peaks };
+    afterStems(name, t("Gitar melodi dan ritem digabung kembali menjadi satu Gitar.", "Lead and rhythm are one guitar again."), true);
+  } catch (code) {
+    problem(message(code));
+  }
+}
+
+// After the kick or lead arrived (or the guitar is one again): the tracks, the waveforms, and the files to play.
+async function afterStems(name, said, other) {
+  wave = null;
+  hello = await ask("hello").catch(() => hello); // a model may be downloaded now
+  lanes(); applyLevels(); guitarView(); redraw();
+  loadWave(name);
+  note(said);
+  if (other) family += 1; // other audio after a new split: a short crossfade, not a cut
+  const ready = await ask("practice", { song: name, speed: practice.speed, key: practice.key }).catch(() => null);
+  if (song?.song !== name) return;
+  if (ready?.state === "ready") {
+    practiceFiles = practice.speed === 100 && practice.key === 0 ? null : ready.files;
+    load(); // the first time, the same family: the new stems take over with no gap
+  } else {
+    want(practice.speed, practice.key); // another speed or key: rendered first
+  }
+}
+
 // ---- the sidebar: the key and scale
 function keyView() {
   const scale = line?.scale;
@@ -1504,6 +1869,16 @@ $("higher").onclick = () => want(wanted.speed, wanted.key + 1);
 $("normal").onclick = () => want(100, 0);
 $("chordRoot").onchange = setChord;
 $("addCue").onclick = addCue;
+$("saveMix").onclick = saveMix;
+$("showFolder").onclick = () => song && invoke("show_folder", { path: song.folder }).catch((code) => problem(message(code)));
+$("device").onchange = () => { deviceChoice = $("device").value; ask("save_settings", { change: { device: deviceChoice } }).catch(() => {}); openDevice = null; checkDevices(); };
+$("stage").onclick = stageSetup;
+$("allTo12").onclick = () => setRoutes({});
+$("testOutputs").onclick = testOutputs;
+$("splitKick").onclick = splitKick;
+$("splitGuitar").onclick = splitGuitar;
+$("mergeGuitar").onclick = mergeGuitar;
+for (const b of $("guitarBy").children) b.onclick = () => { guitarBy = b.dataset.by; guitarView(); };
 $("recCue").onclick = addCueAndRecord;
 $("loopOn").onclick = toggleLoop;
 $("voiceOn").onclick = toggleVoice;
@@ -1543,6 +1918,10 @@ $("keyMode").onchange = setKey;
 $("sidebarOn").onclick = () => { sidebarOn = !sidebarOn; $("sidebar").hidden = !sidebarOn; requestAnimationFrame(redraw); };
 seekable(document.querySelector(".track.tempo .content"));
 seekable(document.querySelector(".track.cues .content"));
+// No web page menu (Reload, Inspect Element) on a right-click; text fields keep theirs, for copy and paste.
+document.addEventListener("contextmenu", (e) => {
+  if (!e.target.closest("input:not([type=range]):not([type=checkbox]), textarea")) e.preventDefault();
+});
 document.addEventListener("keydown", (e) => {
   if (e.target.matches("input:not([type=range]):not([type=checkbox]), select") || e.metaKey || e.altKey || e.ctrlKey || e.repeat) return;
   if (!song || $("mixer").hidden) return;
@@ -1566,10 +1945,13 @@ new ResizeObserver(() => !$("start").hidden && ink()).observe($("ink"));
   try {
     hello = await ask("hello");
     lang = hello.settings.lang ?? (navigator.language.startsWith("id") ? "id" : "en");
+    routes = hello.settings.routes ?? {};
+    deviceChoice = hello.settings.device ?? "";
   } catch (code) {
     problem(message(code));
   }
   translate();
+  await checkDevices();
   home();
   tick();
 })();

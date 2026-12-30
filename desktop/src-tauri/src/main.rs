@@ -33,6 +33,7 @@ fn main() {
             helper::ask,
             helper::save_take,
             helper::voice_bytes,
+            helper::show_folder,
             engine::load,
             engine::play,
             engine::pause,
@@ -42,6 +43,9 @@ fn main() {
             engine::mix,
             engine::devices,
             engine::open_device,
+            engine::route,
+            engine::test_output,
+            engine::device_changes,
         ])
         .run(tauri::generate_context!())
         .expect("StemSplitterZ could not start");

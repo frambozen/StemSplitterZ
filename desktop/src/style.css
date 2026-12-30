@@ -117,6 +117,11 @@ body.dropping .drop { outline: 3px solid var(--accent); outline-offset: -3px; }
 .controls .name { font-weight: 600; }
 .controls p { margin: 0; }
 .level { width: 100%; }
+.levelrow { display: flex; align-items: center; gap: 8px; }
+.levelrow .level { flex: 1; min-width: 0; }
+.route { width: 88px; min-height: 24px; padding: 1px 6px; font-size: 12px; }
+.route.lost { outline: 2px solid #d13438; }
+.warning { margin: 0; padding: 8px 12px; border-radius: 4px; background: color-mix(in srgb, #f7630c 16%, transparent); }
 .content { flex: 1; min-width: 0; position: relative; cursor: default; }
 .content canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .content .waiting { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); }

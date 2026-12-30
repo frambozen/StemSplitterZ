@@ -148,6 +148,16 @@ pub fn voice_bytes(path: String) -> Result<Vec<u8>, String> {
     std::fs::read(&path).map_err(|e| e.to_string())
 }
 
+/// The song's folder in Explorer (Windows) or Finder (macOS).
+#[tauri::command]
+pub fn show_folder(path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).is_dir() {
+        return Err("not_found".into());
+    }
+    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    Command::new(opener).arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// The page's way to the helper: `ask(method, params)`, waited for off the main thread.
 #[tauri::command]
 pub async fn ask(helper: tauri::State<'_, Arc<Helper>>, method: String, params: Option<Value>) -> Result<Value, String> {

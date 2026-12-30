@@ -24,6 +24,9 @@ extern "C" {
     fn ssz_set_ready(engine: *mut c_void, cells: *const u8, count: i32, cell_seconds: f64);
     fn ssz_set_level(engine: *mut c_void, source: i32, level: f32);
     fn ssz_set_on(engine: *mut c_void, source: i32, on: i32);
+    fn ssz_set_route(engine: *mut c_void, source: i32, left: i32, right: i32);
+    fn ssz_test_output(engine: *mut c_void, output: i32);
+    fn ssz_device_changes() -> i32;
     fn ssz_devices_refresh() -> i32;
     fn ssz_device_name(index: i32) -> *const c_char;
     fn ssz_device_uid(index: i32) -> *const c_char;
@@ -165,6 +168,24 @@ pub fn mix(player: State<Player>, source: i32, level: f32, on: bool) {
         ssz_set_level(engine, source, level);
         ssz_set_on(engine, source, on as i32);
     }
+}
+
+/// A source's outputs, counted from 1: a left and right pair, or one output (right 0) for a mono sum.
+#[tauri::command]
+pub fn route(player: State<Player>, source: i32, left: i32, right: i32) {
+    unsafe { ssz_set_route(player.engine(), source, left, right) }
+}
+
+/// Three clicks on one output, to find it on the mixing desk.
+#[tauri::command]
+pub fn test_output(player: State<Player>, output: i32) {
+    unsafe { ssz_test_output(player.engine(), output) }
+}
+
+/// Goes up whenever a device comes or goes, or the default output changes.
+#[tauri::command]
+pub fn device_changes() -> i32 {
+    unsafe { ssz_device_changes() }
 }
 
 #[derive(Serialize, Debug)]
