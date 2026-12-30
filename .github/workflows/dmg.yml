@@ -75,6 +75,8 @@ jobs:
             # A draft with the DMGs already in it, so its notes can be read before anyone sees it.
             NOTES=(--generate-notes)
             [ -f packaging/release-notes.md ] && NOTES=(--notes-file packaging/release-notes.md)
+            # Notes that open with the pre-release banner make a pre-release: published, it is never "Latest".
+            grep -q '^> \*\*Pre-release' packaging/release-notes.md 2>/dev/null && NOTES+=(--prerelease)
             gh release create "$TAG" "${DMGS[@]}" --draft --title "StemSplitterZ ${TAG#v}" "${NOTES[@]}"
           fi
           # All three are on the release, or this step fails.

@@ -1,6 +1,23 @@
-StemSplitterZ splits a song into stems on your Mac — drums, bass, vocals, guitar, piano and other,
+StemSplitterZ splits a song into stems on your computer — drums, bass, vocals, guitar, piano and other,
 plus the kick and the lead guitar on their own — with a mixer, metronome, chords, tabs, cues and
-stage outputs to practise and play along. Songs are never uploaded: everything runs on your Mac.
+stage outputs to practise and play along. Songs are never uploaded: everything runs on your Mac or PC.
+
+> **Pre-release, for testing the Windows version.** The Mac DMGs are 1.1.1's app under a new number: nothing has
+> changed for Mac users since 1.1.1. The Windows app is new and has so far only run on GitHub's build machines (no sound card,
+> no graphics card), so please report what works and what doesn't.
+
+## New in 1.2.0
+
+- **StemSplitterZ for Windows (preview).** The same app as on the Mac, with Windows' own look: splitting from a
+  file or a YouTube URL while the first part already plays, the mixer, metronome, chords, key and scale, speed and
+  key, fixing the beat and the chords, cues with recorded or spoken names, loops, the kick and the lead, outputs
+  per stem for the stage, saved mixes, tabs and tone clips. It brings its own Python and splitting engine: nothing
+  else to install.
+- **NVIDIA graphics cards on Windows:** with 4 GB or more, the app offers GPU support (a 2.6 GB download, once),
+  for much faster splits, High quality, the kick and the lead guitar. Other PCs split on the processor.
+- Known differences on Windows: a tone clip is dragged to TONE3000 from Explorer ("Show clip in Explorer"), cue
+  names are read by Windows' own voice (Indonesian only with that language pack), audio interfaces play through
+  Windows' shared mode (no ASIO yet), and AMD and Intel graphics are not used yet.
 
 ## New in 1.1.1
 
@@ -29,11 +46,11 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
   song from a URL downloads it once (about 40 MB), checked like the models and kept with them, and every
   song after that uses it. If that download can't be made, YouTube songs still come in.
 
-## Install
+## Install (Mac)
 
 1. Download the DMG for your Mac below (Apple menu › About This Mac says which chip it has):
-   - **StemSplitterZ-1.1.1-apple-silicon.dmg** for an M1 or later
-   - **StemSplitterZ-1.1.1-intel.dmg** for an Intel Mac
+   - **StemSplitterZ-1.2.0-apple-silicon.dmg** for an M1 or later
+   - **StemSplitterZ-1.2.0-intel.dmg** for an Intel Mac
 
    Open it and drag **StemSplitterZ** onto **Applications**. If you have an earlier version, replace it; your
    songs and settings stay.
@@ -45,7 +62,7 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
 
 ## Install (Windows)
 
-1. Download **StemSplitterZ_…_x64-setup.exe** below (Windows 10 or 11, 64-bit) and open it. Windows may say
+1. Download **StemSplitterZ_1.2.0_x64-setup.exe** below (Windows 10 or 11, 64-bit) and open it. Windows may say
    "Windows protected your PC", because the installer isn't signed with a paid certificate: click **More info**,
    then **Run anyway**. It asks for permission to install into Program Files.
 2. The first split downloads the standard model (about 105 MB). On a PC with an NVIDIA graphics card (4 GB or more),
