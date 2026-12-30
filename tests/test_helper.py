@@ -222,6 +222,7 @@ def test_beats_cues_and_outputs(app, tmp_path):
     back = edit("beat_one", at=first - 0.01)
     assert abs(back["beats"][back["downbeat"]] - first) < 0.001
     assert edit("meter", per_bar=3)["per_bar"] == 3
+    assert edit("detect_beats")["per_bar"] == 3  # chosen by hand: kept when the beats are found again
     edit("meter", per_bar=4)
 
     edit("add_cue", at=truth[16] - 0.1, word="Bagian")
@@ -1007,6 +1008,40 @@ def test_beats_follow_a_band_slowing_to_its_end():
     dense = np.array([10 + k * pace / 2 for k in range(1, 60) if k % 7 != 3])
     kept = B._walk(10.0, pace, dense, 25.0)
     assert abs(60 / np.median(np.diff(kept)) - 126) < 2
+
+
+def meter_song(per_bar, bars=60, seed=0):
+    """What _meter_parts gives for a song in `per_bar`: a kick on 1 and a snare on the other beats (in 6/8,
+    counted in eighths, the snare on 4 only), a bass note and a chord for each bar from a four-bar
+    progression, and some noise."""
+    rng = np.random.default_rng(seed)
+    pattern, bass, harmony = [], [], []
+    notes = np.eye(12)
+    for bar in range(bars):
+        chord = [0, 7, 9, 5][bar % 4]
+        for beat in range(per_bar):
+            row = np.zeros(12)
+            row[[2, 5, 8, 11]] = 0.3  # hi-hats
+            if beat == 0:
+                row[0] = 1
+            elif per_bar != 6 or beat == 3:
+                row[3] = 1
+            pattern.append(row)
+            bass.append(notes[chord] * (1 if beat == 0 else 0.5) + notes[(chord + 7) % 12] * (beat % 2))
+            harmony.append(notes[chord] + notes[(chord + 4) % 12] + notes[(chord + 7) % 12])
+    return [np.array(x) + rng.normal(0, 0.15, (len(x), 12)) for x in (pattern, bass, harmony)]
+
+
+def test_beats_per_bar():
+    for per_bar in (3, 4, 5, 7):
+        for seed in range(3):
+            assert beats._meter(beats._meter_scores(meter_song(per_bar, seed=seed))) == per_bar
+    # 6/8 counted in eighths, the second half of the bar unlike the first: 6, not 3.
+    assert beats._meter(beats._meter_scores(meter_song(6))) == 6
+    # Nothing repeats: 4, as before.
+    rng = np.random.default_rng(1)
+    noise = [rng.normal(0, 1, (240, 12)) for _ in range(3)]
+    assert beats._meter(beats._meter_scores(noise)) == 4
 
 
 def test_half_or_double_the_tempo_of_one_section():

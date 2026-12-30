@@ -666,16 +666,18 @@ class Studio:
             self._write_timeline(folder, found)
         return found
 
-    def redetect(self, song: str, bpm, per_bar: int) -> dict:
-        """Find the beats again, optionally near a tapped tempo. Keeps cues and chords, and the bar line
-        where it was (set with "This is beat 1", perhaps): a bar starts at the new beat nearest the old bar 1."""
+    def redetect(self, song: str, bpm) -> dict:
+        """Find the beats again, optionally near a tapped tempo. Keeps cues and chords, the beats per bar if
+        they were chosen by hand (found again otherwise), and the bar line where it was (set with "This is
+        beat 1", perhaps): a bar starts at the new beat nearest the old bar 1."""
         before = self.timeline(song)
-        kept = {k: v for k, v in before.items() if k in ("cues", "chords", "key")}
+        kept = {k: v for k, v in before.items() if k in ("cues", "chords", "key", "meter_set")}
+        per_bar = before["per_bar"] if before.get("meter_set") else None
         folder = self.folder(song)
         if bpm is not None:
             bpm = min(max(float(bpm), 30.0), 300.0)
         with self.timeline_lock:
-            found = {**beats.detect(self._parts(folder), bpm, min(max(int(per_bar), 2), 7)), **kept}
+            found = {**beats.detect(self._parts(folder), bpm, per_bar), **kept}
             old, new = before.get("beats") or [], found["beats"]
             if old and len(new) > 1 and before.get("downbeat", 0) < len(old):
                 bar_one = old[before.get("downbeat", 0)]
@@ -684,6 +686,15 @@ class Studio:
                     found["downbeat"] = i % found["per_bar"]
             self._write_timeline(folder, found)
         return found
+
+    def set_meter(self, song: str, per_bar: int) -> dict:
+        """Beats per bar chosen by hand: kept when the beats are found again, and bar 1 found again for it."""
+        line = self.timeline(song)
+        per_bar = min(max(int(per_bar), 2), 7)
+        downbeat = line["downbeat"] % per_bar
+        if len(line["beats"]) > 2 * per_bar:
+            downbeat = beats.bar_line(self._parts(self.folder(song)), line["beats"], per_bar)
+        return self.save_timeline(song, {**line, "per_bar": per_bar, "downbeat": downbeat, "meter_set": True})
 
     def save_timeline(self, song: str, data: dict) -> dict:
         folder = self.folder(song)
@@ -720,6 +731,7 @@ class Studio:
             raise ValueError("timeline too large")
         clean = {"beats": marks, "cues": cues, "per_bar": per_bar,
                  "downbeat": int(data["downbeat"]) % per_bar, "sure": bool(data["sure"]),
+                 "meter_set": bool(data.get("meter_set", False)),
                  "chords": [{"t": t, **named[t]} for t in sorted(named)], "key": key}
         with self.timeline_lock:
             self._write_timeline(folder, clean)
