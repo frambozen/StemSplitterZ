@@ -7,16 +7,23 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- The toolbar: the app's name, or in the mixer play, where the song is, and the sidebar switch -->
   <header class="bar">
-    <span class="brand">StemSplitterZ</span>
-    <button id="back" class="quiet" hidden></button>
-    <span id="where" class="where"></span>
+    <span id="brand" class="brand">StemSplitterZ</span>
+    <button id="play" class="primary play" hidden></button>
+    <div id="place" class="place" hidden>
+      <span id="clock" class="digits"></span>
+      <span id="lights" class="lights" aria-hidden="true"></span>
+      <span id="where" class="digits muted"></span>
+      <span id="hourglass" class="muted" hidden>⌛</span>
+    </div>
     <span class="grow"></span>
+    <button id="sidebarOn" class="quiet" hidden></button>
     <button id="language" class="quiet" title="Language / Bahasa">EN</button>
   </header>
 
-  <!-- Start: a song file, or a song split before -->
-  <main id="start" class="screen">
+  <!-- Start: a song file, a URL, or a song split before -->
+  <main id="start" class="screen page">
     <section class="target">
       <h1 data-t="start.title"></h1>
       <p class="muted" data-t="start.what"></p>
@@ -37,33 +44,83 @@
     </section>
   </main>
 
-  <!-- Splitting: the helper's progress -->
-  <main id="splitting" class="screen" hidden>
+  <!-- Splitting: the helper's progress, until the first part can be played -->
+  <main id="splitting" class="screen page" hidden>
     <section class="target">
       <h1 id="splitname"></h1>
       <p id="stage" class="muted"></p>
       <div class="meter"><div id="progress"></div></div>
-      <button id="cancel" class="quiet" data-t="split.cancel"></button>
+      <button id="cancel" data-t="split.cancel"></button>
     </section>
   </main>
 
-  <!-- Mixer: one row per stem -->
-  <main id="mixer" class="screen" hidden>
-    <section class="transport">
-      <button id="play" class="primary round" title="Space">▶</button>
-      <span id="time" class="time">0:00</span>
-      <input id="seek" type="range" min="0" max="1" step="0.01" value="0">
-      <span id="length" class="time">0:00</span>
-      <span id="facts" class="facts"></span>
-    </section>
-    <p id="note" class="note muted" hidden></p>
-    <section id="rows" class="rows"></section>
-    <section class="row click">
-      <span class="name" data-t="mixer.click"></span>
-      <span class="grow"></span>
-      <button id="clicker" class="toggle" data-t="mixer.off"></button>
-    </section>
-  </main>
+  <!-- The mixer: the tracks, and the sidebar beside them -->
+  <div id="mixer" class="screen mixer" hidden>
+    <main class="main">
+      <div class="heading">
+        <div>
+          <h1 id="title" class="title"></h1>
+          <a id="link" class="link" target="_blank" rel="noreferrer" hidden></a>
+        </div>
+        <span class="grow"></span>
+        <button id="back"></button>
+      </div>
+      <div id="splitmeter" class="meter" hidden><div id="splitprogress"></div></div>
+      <p id="note" class="note muted" hidden></p>
+
+      <section id="board" class="board">
+        <div class="track cues">
+          <div class="controls">
+            <div class="line"><span class="name" data-t="cues"></span></div>
+            <p class="small muted" data-t="cues.later"></p>
+          </div>
+          <div class="content"><div id="rail" class="rail"></div></div>
+        </div>
+        <div class="track tempo">
+          <div class="controls">
+            <div class="line">
+              <span class="name" data-t="click"></span>
+              <span class="grow"></span>
+              <button id="clickOn" class="switch" data-t="click.on"></button>
+              <button id="countIn" class="switch" data-t="click.count"></button>
+            </div>
+            <input id="clickLevel" class="level" type="range" min="0" max="1.5" step="0.01" value="1">
+          </div>
+          <div class="content"><canvas id="ruler"></canvas></div>
+        </div>
+        <div id="lanes"></div>
+        <canvas id="grid" class="overlay"></canvas>
+        <canvas id="notready" class="overlay"></canvas>
+        <div id="playhead" class="playhead"></div>
+      </section>
+
+      <p class="small muted shortcuts" data-t="shortcuts"></p>
+    </main>
+
+    <aside id="sidebar" class="sidebar">
+      <section>
+        <h3><span data-t="view"></span><span id="zoomText" class="muted"></span></h3>
+        <div class="row3">
+          <button id="zoomOut" title="−">−🔍</button>
+          <button id="zoomIn" title="=">+🔍</button>
+          <button id="fit" data-t="view.fit"></button>
+        </div>
+        <input id="pan" type="range" min="0" max="1" step="0.001" value="0">
+        <label class="check"><input id="gridOn" type="checkbox" checked> <span data-t="view.grid"></span></label>
+      </section>
+      <hr>
+      <section>
+        <h3><span data-t="key"></span><span id="keyName" class="muted"></span></h3>
+        <dl id="scale" class="scale"></dl>
+        <p id="nokey" class="small muted" data-t="key.none" hidden></p>
+        <div class="change">
+          <span class="muted" data-t="key.change"></span>
+          <select id="keyRoot"></select>
+          <select id="keyMode"><option value="major"></option><option value="minor">minor</option></select>
+        </div>
+      </section>
+    </aside>
+  </div>
 
   <div id="problem" class="problem" hidden></div>
   <script src="main.js"></script>

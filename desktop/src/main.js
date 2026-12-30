@@ -1,19 +1,29 @@
-// StemSplitterZ's window: the helper does the splitting (ask), the engine the sound (invoke), as in the Mac app.
+// StemSplitterZ's window, laid out as the Mac app's (MixerView.swift): the helper splits (ask), the engine plays (invoke).
 const { invoke } = window.__TAURI__.core;
 const { open } = window.__TAURI__.dialog;
-
-const STEMS = ["drums", "bass", "vocals", "guitar", "piano", "other", "kick", "lead"]; // the engine's order
-const CLICK = 8;
 const $ = (id) => document.getElementById(id);
+
+// The engine's order of sources: stems 0-7, the click and the cues.
+const STEMS = ["drums", "bass", "vocals", "guitar", "piano", "other", "kick", "lead"];
+const CLICK = 8, CUE = 9;
+const LANES = [6, 0, 1, 2, 7, 3, 4, 5]; // the tracks' order on screen: kick, drums, bass, vocals, lead, guitar, piano, other
+const COLORS = ["#db4a33", "#4073d9", "#d1408a", "#c2820f", "#1f967d", "#826bbf", "#9e2921", "#eda821"];
+const EDGE = 0.01; // sections begin this long before their first hit, as in the engine
 
 let lang = "en";
 let hello = null;
-let song = null; // the song in the mixer: the helper's "song" reply
+let song = null;      // the helper's "song" reply for the song in the mixer
+let line = null;      // its "view": beats, tempo marks, cues, chords, key
+let wave = null;      // detailed peaks, once loaded
 let job = null;
-let preview = false; // the mixer plays a song still being split
-let family = 0; // the preview and the finished song share one, so one takes over from the other without a gap
-const mix = STEMS.map(() => ({ level: 1, mute: false, solo: false }));
-let clickOn = false;
+let preview = false;  // the mixer plays a song still being split
+let ready = { cells: [], cell: 1 };
+let family = 0;       // the preview and the finished song share one, so one takes over without a gap
+let state = { position: 0, playing: false, waiting: false, count: 0, outputs: 0 };
+const levels = Array(10).fill(1);
+const muted = new Set(), soloed = new Set();
+let clickOn = false, countIn = false, gridOn = true, sidebarOn = true;
+let zoom = 1, viewStart = 0;
 
 // ---- words, in English and Indonesian, as the Mac app has them
 const WORDS = {
@@ -25,27 +35,36 @@ const WORDS = {
   "start.split": ["Pisahkan", "Split"],
   "start.url": ["Tempel URL YouTube", "Paste a YouTube URL"],
   "start.recent": ["Lagu yang sudah dipisahkan", "Songs you have split"],
-  "back": ["‹ Semua lagu", "‹ All songs"],
   "start.none": ["Belum ada lagu yang dipisahkan.", "No songs split yet."],
-  "split.cancel": ["Batal", "Cancel"],
-  "mixer.click": ["Metronom", "Metronome"],
-  "mixer.off": ["Mati", "Off"],
-  "mixer.on": ["Nyala", "On"],
-};
-const NAMES = {
-  drums: ["Drum", "Drums"], bass: ["Bas", "Bass"], vocals: ["Vokal", "Vocals"], guitar: ["Gitar", "Guitar"],
-  piano: ["Piano", "Piano"], other: ["Lainnya", "Other"], kick: ["Kick", "Kick"], lead: ["Melodi", "Lead"],
+  "split.cancel": ["Batalkan", "Cancel"],
+  "back": ["Semua lagu", "All songs"],
+  "cues": ["Cue", "Cues"],
+  "cues.later": ["Menambah dan merekam cue menyusul.", "Adding and recording cues comes next."],
+  "click": ["Metronom", "Metronome"],
+  "click.on": ["Klik", "Click"],
+  "click.count": ["Hitungan", "Count-in"],
+  "view": ["Tampilan", "View"],
+  "view.fit": ["Seluruh lagu", "Whole song"],
+  "view.grid": ["Garis ketukan", "Beat grid"],
+  "key": ["Nada dasar dan tangga nada", "Key and scale"],
+  "key.none": ["Nada dasar lagu ini belum ditemukan.", "This song's key hasn't been found."],
+  "key.change": ["Ganti", "Change"],
+  "shortcuts": ["Pintasan: Spasi putar, Enter kembali ke awal, M klik, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan. Klik trek untuk pindah ke sana; seret untuk menggeser saat diperbesar.",
+                "Shortcuts: Space plays, Enter goes back to the start, M toggles the click, = and - zoom in and out, 0 shows the whole song, G toggles the grid. Click a track to go there; drag to move along when zoomed in."],
 };
 const t = (id, en) => (lang === "id" ? id : en);
 const word = (key) => t(...WORDS[key]);
+const name = (i) => [t("Drum", "Drums"), "Bass", t("Vokal", "Vocals"),
+                     song?.lead ? t("Gitar ritem", "Rhythm guitar") : t("Gitar", "Guitar"), "Piano",
+                     t("Lainnya", "Other"), "Kick", t("Gitar melodi", "Lead guitar")][i];
 
 function translate() {
   document.documentElement.lang = lang;
   $("language").textContent = lang === "id" ? "ID" : "EN";
   for (const el of document.querySelectorAll("[data-t]")) el.textContent = word(el.dataset.t);
   $("url").placeholder = word("start.url");
-  $("back").textContent = word("back");
-  $("clicker").textContent = word(clickOn ? "mixer.on" : "mixer.off");
+  $("sidebarOn").textContent = t("Panel samping", "Sidebar");
+  $("keyMode").options[0].textContent = t("mayor", "major");
   if (hello) {
     $("limits").textContent = t(
       `${hello.extensions.join(", ").toUpperCase()}. Maksimal ${hello.max_minutes} menit dan ${hello.max_megabytes} MB.`,
@@ -56,20 +75,22 @@ function translate() {
 // The helper's error codes, said as the Mac app says them.
 function message(code) {
   const said = {
-    format: ["Format ini tidak didukung.", "This format isn't supported."],
+    download: ["URL ini tidak bisa diunduh. Periksa kembali URL-nya.", "This URL couldn't be downloaded. Check the URL and try again."],
+    format: ["Format ini tidak didukung. Pakai WAV, FLAC, MP3, M4A, OGG, atau AIFF.", "This format isn't supported. Use WAV, FLAC, MP3, M4A, OGG or AIFF."],
     too_long: ["Lagu ini terlalu panjang. Potong dulu, lalu coba lagi.", "This song is too long. Trim it, then try again."],
     too_big: ["File ini terlalu besar. Coba versi FLAC atau MP3.", "This file is too large. Try a FLAC or MP3 version."],
-    unreadable: ["Lagu ini tidak bisa dibaca.", "This song can't be read."],
-    download: ["URL ini tidak bisa diunduh. Periksa kembali URL-nya.", "This URL couldn't be downloaded. Check the URL and try again."],
+    empty: ["File ini tidak berisi audio.", "This file has no audio in it."],
+    unreadable: ["Lagu ini tidak bisa dibaca. File mungkin rusak atau dilindungi DRM.", "This song can't be read. The file may be damaged or DRM-protected."],
     model: ["Model belum bisa dimuat. Sambungkan internet untuk mengunduhnya, lalu coba lagi.",
             "The model couldn't be loaded. Connect to the internet to download it, then try again."],
-    memory: ["Memori tidak cukup.", "Not enough memory."],
-    gpu: ["Kartu grafis ini tidak bisa menjalankan model ini; model ini tidak ditawarkan lagi.",
+    memory: ["Memori tidak cukup. Tutup aplikasi lain atau pakai lagu yang lebih pendek.", "Not enough memory. Close other apps or use a shorter song."],
+    not_found: ["Lagu ini sudah tidak ada di folder hasil.", "This song is no longer in the output folder."],
+    gpu: ["Kartu grafis ini tidak bisa menjalankan model ini, jadi model ini tidak ditawarkan lagi.",
           "This graphics card couldn't run this model, so it won't be offered again."],
-    helper: ["Mesin pemisah tidak berjalan. Rinciannya ada di StemSplitterZ.log.",
-             "The splitting engine isn't running. Details are in StemSplitterZ.log."],
+    helper: ["Mesin pemisah tidak berjalan. Rinciannya ada di StemSplitterZ.log.", "The splitting engine isn't running. Details are in StemSplitterZ.log."],
+    output: ["Tidak ada output audio yang bisa dibuka.", "No audio output could be opened."],
   }[code];
-  return said ? t(...said) : t("Ada yang gagal: ", "Something failed: ") + code;
+  return said ? t(...said) : t("Ada yang gagal. Rinciannya di StemSplitterZ.log.", "Something failed. Details are in StemSplitterZ.log.");
 }
 
 let problemTimer;
@@ -80,25 +101,22 @@ function problem(text) {
   problemTimer = setTimeout(() => ($("problem").hidden = true), 6000);
 }
 
-async function ask(method, params = {}) {
-  return invoke("ask", { method, params });
-}
-
+const ask = (method, params = {}) => invoke("ask", { method, params });
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-function show(screen, where = "") {
+function show(screen) {
   for (const id of ["start", "splitting", "mixer"]) $(id).hidden = id !== screen;
-  $("back").hidden = screen === "start";
-  $("where").textContent = where;
+  const mixing = screen === "mixer";
+  $("brand").hidden = mixing;
+  for (const id of ["play", "place", "sidebarOn"]) $(id).hidden = !mixing;
 }
 
 // ---- start
 async function home() {
   invoke("pause");
   invoke("ready", { cells: [], cell: 1 });
-  song = null;
+  song = line = wave = job = null;
   preview = false;
-  job = null; // a split still going on carries on; its song turns up in the list
   show("start");
   try {
     const songs = await ask("songs");
@@ -117,23 +135,22 @@ async function home() {
   }
 }
 
+async function choose() {
+  const path = await open({ multiple: false, filters: [{ name: "Audio", extensions: hello?.extensions ?? ["wav", "mp3", "flac", "m4a"] }] });
+  if (path) start(ask("split", { path }));
+}
+
+function byUrl(event) {
+  event.preventDefault();
+  start(ask("split_url", { url: $("url").value.trim() }));
+  $("url").value = "";
+}
+
 // A song file dropped on the window, as on the Mac.
 window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload }) => {
   document.body.classList.toggle("dropping", payload.type === "enter" || payload.type === "over");
   if (payload.type === "drop" && payload.paths.length && !$("start").hidden) start(ask("split", { path: payload.paths[0] }));
 });
-
-async function choose() {
-  const path = await open({ multiple: false, filters: [{ name: t("Audio", "Audio"), extensions: hello?.extensions ?? ["wav", "mp3", "flac", "m4a"] }] });
-  if (!path) return;
-  start(ask("split", { path }));
-}
-
-async function byUrl(event) {
-  event.preventDefault();
-  start(ask("split_url", { url: $("url").value.trim() }));
-  $("url").value = "";
-}
 
 async function start(asked) {
   try {
@@ -144,15 +161,14 @@ async function start(asked) {
   }
 }
 
-// ---- splitting
+// ---- splitting: progress, and as soon as the first part is split the mixer plays it while the rest is split
 const STAGES = {
   waiting: ["Menunggu", "Waiting"], downloading: ["Mengunduh audio", "Downloading audio"],
-  ffmpeg: ["Mengunduh ffmpeg (sekali saja)", "Downloading ffmpeg (only once)"], reading: ["Membaca lagu", "Reading the song"], model: ["Menyiapkan model", "Preparing the model"],
-  fetching: ["Mengunduh model (sekali saja)", "Downloading the model (only once)"],
+  ffmpeg: ["Mengunduh ffmpeg (sekali saja)", "Downloading ffmpeg (only once)"], reading: ["Membaca lagu", "Reading the song"],
+  model: ["Menyiapkan model", "Preparing the model"], fetching: ["Mengunduh model (sekali saja)", "Downloading the model (only once)"],
   separating: ["Memisahkan stem", "Splitting stems"], saving: ["Menyimpan stem, ketukan, dan akor", "Saving stems, beats and chords"],
 };
 
-// The split's progress; as soon as its first part is split, the mixer plays it while the rest is split.
 async function follow() {
   show("splitting");
   $("splitname").textContent = job.name;
@@ -160,7 +176,7 @@ async function follow() {
   while (job?.id === mine && (job.state === "waiting" || job.state === "working")) {
     const stage = STAGES[job.stage] ? t(...STAGES[job.stage]) : job.stage;
     $("stage").textContent = `${stage} ${Math.round(job.progress * 100)}%`;
-    $("progress").style.width = `${job.progress * 100}%`;
+    $("progress").style.width = $("splitprogress").style.width = `${job.progress * 100}%`;
     if (job.preview?.ready.includes(true)) await listen(job.preview);
     await new Promise((r) => setTimeout(r, 400));
     if (job?.id !== mine) return; // gone home, or another split
@@ -173,180 +189,541 @@ async function follow() {
 }
 
 async function listen(part) {
-  await invoke("ready", { cells: part.ready, cell: part.cell });
+  ready = { cells: part.ready, cell: part.cell };
+  await invoke("ready", ready);
   if (!preview) {
     family += 1;
-    song = { song: job.name, folder: "", seconds: part.seconds, peaks: part.peaks, kick: false, lead: false };
+    song = { song: job.name, folder: "", seconds: part.seconds, peaks: part.peaks, kick: false, lead: false, url: null };
+    line = null;
+    wave = null;
     try {
       // The preview has the six stems; no kick or lead yet.
       await invoke("load", { files: [...part.files, "", ""], beats: [], downbeat: 0, perBar: 4, speed: 100, family });
-    } catch { return; } // not readable yet: stay on the progress screen
+    } catch { song = null; return; } // not readable yet: stay on the progress screen
     preview = true;
+    zoom = 1; viewStart = 0;
     invoke("seek", { time: 0 });
-    show("mixer", job.name);
-    $("length").textContent = clock(part.seconds);
-    $("seek").max = part.seconds;
-    $("facts").textContent = "";
-    rows();
-    applyMix();
+    enterMixer();
   } else if (part.peaks.length) {
     song.peaks = part.peaks;
-    document.querySelectorAll(".row canvas").forEach((c) => draw(c, song.peaks[Number(c.parentNode.dataset.stem)] ?? []));
+    drawWaves();
   }
   $("note").hidden = false;
-  $("note").textContent = t(`Bagian lain masih dipisahkan… ${Math.round(job.progress * 100)}%. Ketukan, tempo, dan nada menyusul.`,
-                            `Still splitting the rest… ${Math.round(job.progress * 100)}%. Beats, tempo and key come after.`);
+  $("note").textContent = t(`Bagian lain masih dipisahkan… ${Math.round(job.progress * 100)}%. Ketukan, akor, tempo, dan nada menyusul.`,
+                            `Still splitting the rest… ${Math.round(job.progress * 100)}%. Beats, chords, speed and key come after.`);
+  drawNotReady();
 }
 
 // The finished stems take over where the preview is, without a gap.
 async function finish(name) {
   try {
     song = await ask("song", { song: name });
-    const view = await ask("view", { song: name }).catch(() => null);
-    await load(view);
-    await invoke("ready", { cells: [], cell: 1 });
+    line = await ask("view", { song: name }).catch(() => null);
+    await load();
+    ready = { cells: [], cell: 1 };
+    await invoke("ready", ready);
     preview = false;
     $("note").textContent = t("Selesai. Stem-stemnya ada di ", "Finished. The stems are in ") + song.folder;
-    show("mixer", name);
-    facts(view);
-    rows();
-    applyMix();
+    enterMixer();
+    loadWave(name);
   } catch (code) {
     problem(message(code));
   }
 }
 
-function files() {
-  return STEMS.map((stem) => ((stem === "kick" && !song.kick) || (stem === "lead" && !song.lead)) ? "" : `${song.folder}/${stem}.wav`);
-}
-
-function load(view) {
-  return invoke("load", { files: files(), beats: view?.beats ?? [], downbeat: view?.downbeat ?? 0,
-                          perBar: view?.per_bar ?? 4, speed: 100, family });
-}
-
-function facts(view) {
-  $("length").textContent = clock(song.seconds);
-  $("seek").max = song.seconds;
-  $("facts").textContent = view ? `${Math.round(view.bpm)} BPM · ${view.key_letter} ${t(view.key_mode === "minor" ? "minor" : "mayor", view.key_mode)}` : "";
-}
-
 async function cancel() {
   if (job) await ask("cancel", { id: job.id }).catch(() => {});
-  job = null;
   home();
 }
 
-// ---- mixer
+// ---- opening a song
+const files = () => STEMS.map((stem) => ((stem === "kick" && !song.kick) || (stem === "lead" && !song.lead)) ? "" : `${song.folder}/${stem}.wav`);
+const load = () => invoke("load", { files: files(), beats: line?.beats ?? [], downbeat: line?.downbeat ?? 0,
+                                    perBar: line?.per_bar ?? 4, speed: 100, family });
+
 async function openSong(name) {
   try {
     song = await ask("song", { song: name });
-    const view = await ask("view", { song: name }).catch(() => null);
+    line = await ask("view", { song: name }).catch(() => null);
+    wave = null;
     family += 1;
-    await load(view);
+    await load();
+    preview = false;
+    zoom = 1; viewStart = 0;
     $("note").hidden = true;
-    show("mixer", name);
-    facts(view);
-    rows();
-    applyMix();
+    enterMixer();
+    loadWave(name);
   } catch (code) {
     problem(message(code));
     home();
   }
 }
 
-function rows() {
-  const present = STEMS.map((stem) => !((stem === "kick" && !song.kick) || (stem === "lead" && !song.lead)));
-  $("rows").replaceChildren(...STEMS.map((stem, i) => {
-    if (!present[i]) return document.createComment(stem);
-    const row = document.createElement("div");
-    row.className = "row";
-    row.dataset.stem = i;
-    row.innerHTML = `<span class="name"></span><canvas></canvas>
-      <button class="toggle mute" title="Mute">M</button><button class="toggle solo" title="Solo">S</button>
-      <input type="range" min="0" max="1.5" step="0.01" value="${mix[i].level}" aria-label="Volume">`;
-    row.querySelector(".name").textContent = t(...NAMES[stem]);
-    row.querySelector(".mute").onclick = () => { mix[i].mute = !mix[i].mute; applyMix(); };
-    row.querySelector(".solo").onclick = () => { mix[i].solo = !mix[i].solo; applyMix(); };
-    row.querySelector("input").oninput = (e) => { mix[i].level = Number(e.target.value); applyMix(); };
-    requestAnimationFrame(() => draw(row.querySelector("canvas"), song.peaks[i] ?? []));
-    return row;
+async function loadWave(name) {
+  const detail = await ask("wave", { song: name }).catch(() => null);
+  if (detail && song?.song === name) { wave = detail; drawWaves(); }
+}
+
+function enterMixer() {
+  show("mixer");
+  $("title").textContent = song.song;
+  $("link").hidden = !song.url;
+  if (song.url) { $("link").href = song.url; $("link").textContent = song.url; $("link").title = song.url; }
+  $("back").textContent = preview ? word("split.cancel") : word("back");
+  $("splitmeter").hidden = !preview;
+  $("sidebar").hidden = !sidebarOn;
+  lanes();
+  controls();
+  keyView();
+  applyLevels();
+  requestAnimationFrame(redraw);
+}
+
+// ---- the tracks
+function lanes() {
+  const shown = LANES.filter((i) => (i !== 6 || song.kick) && (i !== 7 || song.lead));
+  $("lanes").replaceChildren(...shown.map((i) => {
+    const track = document.createElement("div");
+    track.className = "track stem";
+    track.dataset.stem = i;
+    track.style.setProperty("--tint", COLORS[i]);
+    track.innerHTML = `<div class="controls">
+        <div class="line"><span class="name"></span><span class="grow"></span>
+          <button class="switch mute"></button><button class="switch solo">Solo</button></div>
+        <input class="level" type="range" min="0" max="1.5" step="0.01">
+      </div><div class="content"><canvas></canvas></div>`;
+    const label = track.querySelector(".name");
+    label.textContent = name(i);
+    label.style.color = COLORS[i];
+    track.querySelector(".mute").textContent = t("Bisukan", "Mute");
+    track.querySelector(".mute").onclick = () => { toggle(muted, i); applyLevels(); };
+    track.querySelector(".solo").onclick = () => { toggle(soloed, i); applyLevels(); };
+    const level = track.querySelector(".level");
+    level.value = levels[i];
+    level.style.accentColor = COLORS[i];
+    level.setAttribute("aria-label", `Volume: ${name(i)}`);
+    level.oninput = () => { levels[i] = Number(level.value); applyLevels(); };
+    seekable(track.querySelector(".content"));
+    return track;
   }));
 }
 
-function draw(canvas, peaks) {
-  const scale = window.devicePixelRatio || 1;
-  const width = canvas.clientWidth, height = canvas.clientHeight;
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  const g = canvas.getContext("2d");
-  g.scale(scale, scale);
-  g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--wave-on");
-  const top = Math.max(...peaks, 0.001);
-  for (let x = 0; x < width; x++) {
-    const p = peaks[Math.floor((x / width) * peaks.length)] ?? 0;
-    const h = Math.max(1, (p / top) * (height - 4));
-    g.fillRect(x, (height - h) / 2, 1, h);
+const toggle = (set, i) => (set.has(i) ? set.delete(i) : set.add(i));
+const heard = (i) => (soloed.size ? soloed.has(i) : !muted.has(i));
+
+function applyLevels() {
+  for (let i = 0; i < 8; i++) invoke("mix", { source: i, level: levels[i], on: heard(i) });
+  invoke("mix", { source: CLICK, level: levels[CLICK], on: clickOn });
+  invoke("mix", { source: CUE, level: levels[CUE], on: false }); // the cue voice comes with cues
+  for (const track of document.querySelectorAll(".track.stem")) {
+    const i = Number(track.dataset.stem);
+    track.classList.toggle("off", !heard(i));
+    track.querySelector(".mute").classList.toggle("on", muted.has(i));
+    track.querySelector(".solo").classList.toggle("on", soloed.has(i));
   }
+  $("clickOn").classList.toggle("on", clickOn);
+  $("countIn").classList.toggle("on", countIn);
 }
 
-function applyMix() {
-  const soloing = mix.some((m) => m.solo);
-  mix.forEach((m, i) => {
-    const on = !m.mute && (!soloing || m.solo);
-    invoke("mix", { source: i, level: m.level, on });
-    const row = document.querySelector(`.row[data-stem="${i}"]`);
-    if (row) {
-      row.classList.toggle("silent", !on);
-      row.querySelector(".mute").classList.toggle("on", m.mute);
-      row.querySelector(".solo").classList.toggle("on", m.solo);
-    }
-  });
-  invoke("mix", { source: CLICK, level: 1, on: clickOn });
-  $("clicker").classList.toggle("on", clickOn);
-  $("clicker").textContent = word(clickOn ? "mixer.on" : "mixer.off");
+function controls() {
+  const noBeats = !line?.beats?.length || preview;
+  $("clickOn").disabled = $("countIn").disabled = noBeats;
+  $("gridOn").checked = gridOn;
+  $("zoomOut").disabled = zoom <= 1;
+  $("zoomIn").disabled = zoom >= maxZoom();
+  $("fit").disabled = zoom <= 1;
+  $("pan").disabled = zoom <= 1;
+  $("zoomText").textContent = zoom < 10 ? `${zoom.toFixed(1)}×` : `${Math.round(zoom)}×`;
+  const s = song?.seconds ?? 1;
+  $("pan").max = Math.max(0.001, s - s / zoom);
+  $("pan").value = viewStart;
+  $("zoomOut").title = t("Perkecil (-)", "Zoom out (-)");
+  $("zoomIn").title = t("Perbesar (=)", "Zoom in (=)");
 }
 
-let seeking = false;
-async function tick() {
-  if (song) {
-    const s = await invoke("status");
-    $("play").textContent = s.playing ? "❚❚" : "▶";
-    if (!seeking) $("seek").value = s.position;
-    $("time").textContent = clock(s.position);
-  }
-  setTimeout(tick, 100);
-}
+// The part of the song across the tracks, as the Mac app's TimeWindow.
+const seconds = () => Math.max(song?.seconds ?? 1, 0.1);
+const span = () => seconds() / zoom;
+const xOf = (time, w) => ((time - viewStart) / span()) * w;
+const timeOf = (x, w) => viewStart + (x / Math.max(w, 1)) * span();
+const maxZoom = () => Math.max(1, (song?.seconds ?? 1) / 4); // at most four seconds across the tracks
+const width = () => $("ruler").clientWidth;
 
-async function toggle() {
+function zoomTo(level, around) {
   if (!song) return;
-  const s = await invoke("status");
-  if (s.playing) invoke("pause"); else invoke("play", { countIn: false });
+  const anchor = around ?? state.position;
+  const place = (anchor - viewStart) / span();
+  zoom = Math.min(Math.max(1, level), maxZoom());
+  pan(anchor - (place >= 0 && place <= 1 ? place : 0.5) * span());
+}
+
+function pan(start) {
+  const s = seconds();
+  viewStart = Math.min(Math.max(0, start), Math.max(0, s - s / zoom));
+  controls();
+  redraw();
+}
+
+function fit() { zoom = 1; pan(0); }
+
+// Pages the tracks along so `time` stays in view.
+function reveal(time) {
+  if (zoom <= 1) return;
+  if (time < viewStart || time > viewStart + span() * 0.92) pan(time - span() * 0.08);
+}
+
+function seek(time) {
+  if (!song) return;
+  time = Math.min(Math.max(0, time), song.seconds);
+  invoke("seek", { time });
+  state.position = time;
+  reveal(time);
+  playhead();
+  if (preview && job) ask("focus", { id: job.id, seconds: time }).catch(() => {}); // split that part next
+}
+
+// Clicking a track moves the song there; dragging a zoomed-in track moves the view along.
+function seekable(content) {
+  content.addEventListener("pointerdown", (down) => {
+    if (down.button !== 0 || down.target.closest("button")) return; // a cue's flag jumps to its cue
+    const box = content.getBoundingClientRect();
+    const from = viewStart;
+    let dragged = false;
+    content.setPointerCapture(down.pointerId);
+    content.onpointermove = (move) => {
+      if (Math.abs(move.clientX - down.clientX) < 4 || zoom <= 1) return;
+      dragged = true;
+      content.style.cursor = "grabbing";
+      pan(from - ((move.clientX - down.clientX) / Math.max(box.width, 1)) * span());
+    };
+    content.onpointerup = (up) => {
+      content.onpointermove = content.onpointerup = null;
+      content.style.cursor = "";
+      if (!dragged) seek(timeOf(up.clientX - box.left, box.width));
+    };
+  });
+}
+
+// Pinching (Ctrl and the wheel) zooms around the pointer; a sideways wheel moves along.
+$("board").addEventListener("wheel", (e) => {
+  if (!song) return;
+  const box = $("ruler").getBoundingClientRect();
+  if (e.ctrlKey) {
+    e.preventDefault();
+    zoomTo(zoom * Math.exp(-e.deltaY * 0.01), timeOf(e.clientX - box.left, box.width));
+  } else if (zoom > 1 && (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey)) {
+    e.preventDefault();
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    pan(viewStart + (delta / Math.max(box.width, 1)) * span());
+  }
+}, { passive: false });
+
+// ---- drawing
+function canvas(el) {
+  const scale = window.devicePixelRatio || 1;
+  const w = el.clientWidth, h = el.clientHeight;
+  if (el.width !== Math.round(w * scale) || el.height !== Math.round(h * scale)) {
+    el.width = Math.round(w * scale);
+    el.height = Math.round(h * scale);
+  }
+  const g = el.getContext("2d");
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  g.clearRect(0, 0, w, h);
+  return { g, w, h };
+}
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const font = (size) => `${size}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
+
+function redraw() {
+  if (!song) return;
+  drawWaves();
+  drawRuler();
+  drawGrid();
+  drawNotReady();
+  rail();
+  playhead();
+}
+
+function peaksOf(i) {
+  if (wave?.peaks?.[i]?.length) return wave.peaks[i];
+  return song.peaks?.[i] ?? [];
+}
+
+function drawWaves() {
+  if (!song) return;
+  const top = Math.max(0.05, ...(song.peaks ?? []).map((p) => (p.length ? Math.max(...p) : 0)));
+  for (const track of document.querySelectorAll(".track.stem")) {
+    const i = Number(track.dataset.stem);
+    const { g, w, h } = canvas(track.querySelector("canvas"));
+    const peaks = peaksOf(i);
+    if (!peaks.length) continue;
+    const middle = h / 2, perSecond = peaks.length / seconds();
+    g.fillStyle = COLORS[i];
+    g.beginPath();
+    for (let x = 0; x < w; x += 3) {
+      const from = timeOf(x, w) * perSecond, to = timeOf(x + 3, w) * perSecond;
+      if (to <= 0 || from >= peaks.length) continue;
+      const first = Math.min(peaks.length - 1, Math.max(0, Math.floor(from)));
+      const last = Math.max(first, Math.min(peaks.length - 1, Math.ceil(to) - 1));
+      let peak = 0;
+      for (let k = first; k <= last; k++) peak = Math.max(peak, peaks[k]);
+      const half = Math.max(0.6, (peak / top) * middle * 0.92);
+      g.rect(x, middle - half, 2, half * 2);
+    }
+    g.fill();
+  }
+}
+
+// The beats inside the view, thinned out so lines stay at least `spacing` apart (the Mac app's gridMarks).
+function gridMarks(w, spacing) {
+  const beats = line?.beats ?? [];
+  if (beats.length < 2 || w <= 0) return [];
+  const perBar = Math.max(1, line.per_bar);
+  const beat = ((beats[beats.length - 1] - beats[0]) / (beats.length - 1) / span()) * w;
+  let every = 1;
+  while (beat * perBar * every < spacing && every < 1024) every *= 2;
+  const marks = [];
+  const lower = (time) => { let lo = 0, hi = beats.length; while (lo < hi) { const m = (lo + hi) >> 1; if (beats[m] < time) lo = m + 1; else hi = m; } return lo; };
+  const first = Math.max(0, lower(viewStart) - 1), last = Math.min(beats.length, lower(viewStart + span()) + 1);
+  for (let k = first; k < last; k++) {
+    const step = k - line.downbeat, x = xOf(beats[k], w);
+    if (((step % perBar) + perBar) % perBar === 0) {
+      const bar = Math.floor(step / perBar);
+      if (bar % every === 0) marks.push({ x, bar: bar + 1 });
+    } else if (beat >= spacing) {
+      marks.push({ x, bar: null });
+    }
+  }
+  return marks;
+}
+
+function drawRuler() {
+  const { g, w, h } = canvas($("ruler"));
+  const ink = css("--ink"), muted = css("--muted");
+  g.font = font(10);
+  g.textBaseline = "top";
+  let lastLabel = -Infinity;
+  for (const mark of gridMarks(w, 4)) {
+    if (mark.bar !== null) {
+      g.fillStyle = ink;
+      g.fillRect(mark.x, h * 0.28, 1.5, h * 0.44);
+      if (mark.bar >= 1 && mark.x - lastLabel >= 28 && mark.x + 3 < w) {
+        g.fillStyle = muted;
+        g.fillText(String(mark.bar), mark.x + 3, 2);
+        lastLabel = mark.x;
+      }
+    } else {
+      g.fillStyle = muted;
+      g.fillRect(mark.x, h * 0.42, 1, h * 0.16);
+    }
+  }
+  // Tempo marks where the tempo changes, as in a score, once there is room for them.
+  g.textBaseline = "bottom";
+  g.fillStyle = muted;
+  let lastTempo = -Infinity;
+  for (const mark of line?.tempos ?? []) {
+    const x = xOf(mark.t, w);
+    if (x < -40 || x >= w || x - lastTempo < 44) continue;
+    g.fillText(`♩${Math.round(mark.bpm)}`, Math.max(0, x) + 3, h - 2);
+    lastTempo = x;
+  }
+}
+
+function drawGrid() {
+  const { g, w, h } = canvas($("grid"));
+  if (!gridOn) return;
+  for (const mark of gridMarks(w, 6)) {
+    g.fillStyle = mark.bar !== null ? css("--grid-bar") : css("--grid-beat");
+    g.fillRect(mark.x, 0, 1, h);
+  }
+}
+
+// Hatches the parts of the song that are not split yet.
+function drawNotReady() {
+  const { g, w, h } = canvas($("notready"));
+  if (!preview) return;
+  ready.cells.forEach((done, k) => {
+    if (done) return;
+    const x = Math.max(0, xOf(k * ready.cell, w));
+    const cellWidth = Math.min(xOf((k + 1) * ready.cell, w), w) - x;
+    if (cellWidth <= 0) return;
+    g.save();
+    g.fillStyle = css("--board");
+    g.globalAlpha = 0.75;
+    g.fillRect(x, 0, cellWidth, h);
+    g.globalAlpha = 1;
+    g.beginPath();
+    g.rect(x, 0, cellWidth, h);
+    g.clip();
+    g.strokeStyle = css("--hatch");
+    g.beginPath();
+    for (let step = -h; step < cellWidth; step += 9) { g.moveTo(x + step, h); g.lineTo(x + step + h, 0); }
+    g.stroke();
+    g.restore();
+  });
+}
+
+function rail() {
+  const cues = line?.cues ?? [];
+  const w = width(), end = seconds();
+  const now = cueAt(state.position);
+  $("rail").replaceChildren(...cues.flatMap((cue, k) => {
+    const until = k + 1 < cues.length ? cues[k + 1].t : end;
+    if (until <= viewStart || cue.t >= viewStart + span()) return [];
+    // A section that began off screen keeps its name at the left edge.
+    const left = Math.max(0, xOf(cue.t, w)), right = Math.min(w, xOf(until, w));
+    const flag = document.createElement("button");
+    flag.textContent = `${k + 1} ${cue.name}`;
+    flag.title = cue.name;
+    flag.className = (cue.t < viewStart ? "cont" : "") + (k === now ? " now" : "");
+    flag.style.left = `${left}px`;
+    flag.style.width = `${Math.max(2, right - left)}px`;
+    flag.onclick = () => seek(cue.t - EDGE);
+    return [flag];
+  }));
+}
+
+function cueAt(time) {
+  const cues = line?.cues ?? [];
+  let found = -1;
+  cues.forEach((cue, k) => { if (cue.t <= time + EDGE) found = k; });
+  return found;
+}
+
+function playhead() {
+  const w = width(), x = xOf(state.position, w);
+  $("playhead").hidden = x < 0 || x > w;
+  $("playhead").style.left = `calc(var(--controls) + ${Math.min(w - 1.5, x)}px)`;
+}
+
+// ---- the toolbar: play, and where the song is
+function place() {
+  const beats = line?.beats ?? [];
+  const perBar = Math.max(1, line?.per_bar ?? 4);
+  let beat = -1;
+  for (let lo = 0, hi = beats.length - 1; lo <= hi;) {
+    const m = (lo + hi) >> 1;
+    if (beats[m] <= state.position + EDGE) { beat = m; lo = m + 1; } else hi = m - 1;
+  }
+  const step = beat - (line?.downbeat ?? 0);
+  const lit = state.count > 0 ? state.count - 1 : beat < 0 ? -1 : ((step % perBar) + perBar) % perBar;
+  const lights = $("lights");
+  const wanted = beats.length ? perBar : 0;
+  if (lights.children.length !== wanted) {
+    lights.replaceChildren(...Array.from({ length: wanted }, () => document.createElement("i")));
+  }
+  [...lights.children].forEach((light, k) => light.classList.toggle("lit", k === lit));
+  $("clock").textContent = `${clock(state.position)} / ${clock(song.seconds)}`;
+  let where = "";
+  if (state.count > 0) where = `${t("Hitungan", "Count")} ${state.count}`;
+  else if (beats.length && step >= 0) {
+    where = `Bar ${Math.floor(step / perBar) + 1}`;
+    const tempos = line.tempos ?? [];
+    const mark = [...tempos].reverse().find((m) => m.t <= state.position + EDGE + 0.05) ?? tempos[0];
+    if (mark) where += ` · ♩ ${Math.round(mark.bpm)}`;
+  }
+  $("where").textContent = where;
+  $("hourglass").hidden = !(state.waiting && state.playing);
+  $("hourglass").title = t("Menunggu bagian ini dipisahkan", "Waiting for this part to be split");
+  $("play").textContent = state.playing ? `❚❚  ${t("Jeda", "Pause")}` : `▶  ${t("Putar", "Play")}`;
+  $("play").title = t("Putar atau jeda (Spasi)", "Play or pause (Space)");
+}
+
+function togglePlay() {
+  if (!song) return;
+  if (state.playing) invoke("pause");
+  else if (state.outputs === 0) problem(message("output"));
+  else invoke("play", { countIn: countIn && !!line?.beats?.length });
+}
+
+async function tick() {
+  if (song && !$("mixer").hidden) {
+    state = await invoke("status");
+    place();
+    if (state.playing) reveal(state.position);
+    playhead();
+    const now = cueAt(state.position);
+    if (now !== tick.cue) { tick.cue = now; rail(); }
+  }
+  requestAnimationFrame(tick);
+}
+
+// ---- the sidebar: the key and scale
+function keyView() {
+  const scale = line?.scale;
+  const mode = (m) => (m === "minor" ? "minor" : t("mayor", "major"));
+  const fret = (f) => (f === 0 ? t("lepas (atau fret 12)", "open (or fret 12)") : `fret ${f}`);
+  $("keyName").textContent = scale ? `${scale.notes[0]} ${mode(scale.mode)}` : "";
+  $("nokey").hidden = !!scale;
+  const rows = scale ? [
+    [t("Tangga nada", "Scale"), scale.notes.join(" ")],
+    [t("Pentatonik", "Pentatonic"), scale.pentatonic.join(" ")],
+    [t("Relatif", "Relative"), `${scale.relative} ${mode(scale.relative_mode)}${t(" (nada sama)", " (same notes)")}`],
+    [t("Nada dasar", "Root"), t(`senar E rendah ${fret(scale.low_e)}, senar A ${fret(scale.a_string)}`,
+                                `low E string ${fret(scale.low_e)}, A string ${fret(scale.a_string)}`)],
+    [t("Kotak 1", "Box 1"), t(`pentatonik minor mulai ${fret(scale.box)}`, `minor pentatonic starts at ${fret(scale.box)}`)],
+  ] : [];
+  $("scale").replaceChildren(...rows.flatMap(([title, value]) => {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = title;
+    dd.textContent = value;
+    return [dt, dd];
+  }));
+  const letters = line?.letters ?? [];
+  $("keyRoot").replaceChildren(...(scale ? [] : [new Option("–", "-1")]), ...letters.map((l, k) => new Option(l, String(k))));
+  $("keyRoot").value = String(scale?.root ?? -1);
+  $("keyMode").value = scale?.mode ?? "major";
+  $("keyRoot").disabled = $("keyMode").disabled = preview || !letters.length;
+}
+
+async function setKey() {
+  const root = Number($("keyRoot").value);
+  if (root < 0 || !song) return;
+  try {
+    line = await ask("edit", { song: song.song, action: "set_key", root, mode: $("keyMode").value });
+    keyView();
+  } catch (code) {
+    problem(message(code));
+  }
 }
 
 // ---- wiring
-$("back").onclick = home;
 $("choose").onclick = choose;
-$("cancel").onclick = cancel;
-$("play").onclick = toggle;
-$("seek").oninput = () => { seeking = true; $("time").textContent = clock(Number($("seek").value)); };
-$("seek").onchange = () => {
-  const time = Number($("seek").value);
-  invoke("seek", { time });
-  seeking = false;
-  if (preview && job) ask("focus", { id: job.id, seconds: time }).catch(() => {}); // split that part next
-};
 $("byurl").onsubmit = byUrl;
-$("clicker").onclick = () => { clickOn = !clickOn; applyMix(); };
+$("cancel").onclick = cancel;
+$("back").onclick = () => (preview ? cancel() : home());
+$("play").onclick = togglePlay;
+$("clickOn").onclick = () => { clickOn = !clickOn; applyLevels(); };
+$("countIn").onclick = () => { countIn = !countIn; applyLevels(); };
+$("clickLevel").oninput = () => { levels[CLICK] = Number($("clickLevel").value); applyLevels(); };
+$("zoomOut").onclick = () => zoomTo(zoom * 0.5);
+$("zoomIn").onclick = () => zoomTo(zoom * 2);
+$("fit").onclick = fit;
+$("pan").oninput = () => pan(Number($("pan").value));
+$("gridOn").onchange = () => { gridOn = $("gridOn").checked; drawGrid(); };
+$("keyRoot").onchange = setKey;
+$("keyMode").onchange = setKey;
+$("sidebarOn").onclick = () => { sidebarOn = !sidebarOn; $("sidebar").hidden = !sidebarOn; requestAnimationFrame(redraw); };
+seekable(document.querySelector(".track.tempo .content"));
+seekable(document.querySelector(".track.cues .content"));
 $("language").onclick = () => {
   lang = lang === "id" ? "en" : "id";
   ask("save_settings", { change: { lang } }).catch(() => {});
   translate();
-  if (song) rows(), applyMix();
+  if (song) enterMixer();
 };
 document.addEventListener("keydown", (e) => {
-  if (e.code === "Space" && e.target.tagName !== "INPUT") { e.preventDefault(); toggle(); }
+  if (e.target.matches("input[type=url], input[type=text], select") || e.metaKey || e.altKey || e.ctrlKey) return;
+  if (!song || $("mixer").hidden) return;
+  const keys = {
+    " ": togglePlay, Enter: () => seek(0), m: () => $("clickOn").disabled || $("clickOn").click(),
+    "=": () => zoomTo(zoom * 2), "+": () => zoomTo(zoom * 2), "-": () => zoomTo(zoom * 0.5), "0": fit,
+    g: () => { gridOn = !gridOn; $("gridOn").checked = gridOn; drawGrid(); },
+  };
+  const action = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (action) { e.preventDefault(); action(); }
 });
+new ResizeObserver(() => song && redraw()).observe($("board"));
 
 (async () => {
   try {
