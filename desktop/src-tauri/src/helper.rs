@@ -1,0 +1,137 @@
+//! The Python helper, as the Mac app runs it (Helper.swift): `python -m stemsplitterz helper`, one JSON request
+//! per line in, one reply per line out, matched by id (replies may come back in any order).
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+
+type Waiting = Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>;
+
+pub struct Helper {
+    input: Mutex<Option<ChildStdin>>,
+    waiting: Waiting,
+    next: AtomicU64,
+    _process: Option<Child>,
+    /// Why there is no helper (no Python found, say): every request then fails with "helper".
+    problem: Option<String>,
+}
+
+/// Where StemSplitterZ keeps its own files, as the helper's paths.py says.
+pub fn support() -> PathBuf {
+    if let Some(given) = std::env::var_os("SSZ_SUPPORT") {
+        return given.into();
+    }
+    if cfg!(windows) {
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
+        local.join("StemSplitterZ")
+    } else {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        home.join("Library/Application Support/StemSplitterZ")
+    }
+}
+
+/// The Python that runs the helper: SSZ_PYTHON, or install.sh's (or, on Windows, a venv in the same place).
+fn python() -> Result<PathBuf, String> {
+    if let Some(given) = std::env::var_os("SSZ_PYTHON") {
+        return Ok(given.into());
+    }
+    let venv = support().join("venv");
+    let found = if cfg!(windows) { venv.join("Scripts").join("python.exe") } else { venv.join("bin").join("python") };
+    if found.is_file() {
+        Ok(found)
+    } else {
+        Err(format!("no Python for the splitting engine at {} (set SSZ_PYTHON)", found.display()))
+    }
+}
+
+/// The helper's source: SSZ_HELPER, or the helper folder of the repository this was built from.
+fn source() -> PathBuf {
+    std::env::var_os("SSZ_HELPER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../helper")))
+}
+
+impl Helper {
+    pub fn start() -> Helper {
+        Self::spawn().unwrap_or_else(|problem| {
+            eprintln!("StemSplitterZ: {problem}");
+            Helper { input: Mutex::new(None), waiting: Waiting::default(), next: AtomicU64::new(1), _process: None,
+                     problem: Some(problem) }
+        })
+    }
+
+    fn spawn() -> Result<Helper, String> {
+        let (python, source) = (python()?, source());
+        std::fs::create_dir_all(support()).map_err(|e| e.to_string())?;
+        // What the helper says about itself goes to a log, as on the Mac (~/Library/Logs/StemSplitterZ.log).
+        let log = OpenOptions::new().create(true).append(true).open(support().join("StemSplitterZ.log"))
+            .map_err(|e| e.to_string())?;
+        let mut command = Command::new(&python);
+        command.args(["-m", "stemsplitterz", "helper"])
+            .current_dir(&source)
+            .env("PYTHONPATH", &source)
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(log));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console window for it
+        }
+        let mut process = command.spawn().map_err(|e| format!("{}: {e}", python.display()))?;
+        let output = process.stdout.take().ok_or("no output from the helper")?;
+        let waiting = Waiting::default();
+        let replies = waiting.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                let Ok(reply) = serde_json::from_str::<Value>(&line) else { continue };
+                let Some(id) = reply["id"].as_u64() else { continue };
+                if let Some(answer) = replies.lock().unwrap().remove(&id) {
+                    let _ = answer.send(reply);
+                }
+            }
+            replies.lock().unwrap().clear(); // the helper stopped: everyone still waiting hears "helper"
+        });
+        Ok(Helper { input: Mutex::new(process.stdin.take()), waiting, next: AtomicU64::new(1),
+                    _process: Some(process), problem: None })
+    }
+
+    /// One request, and its reply's result; an error is the helper's code ("format", "not_found", ...).
+    pub fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+        if self.problem.is_some() {
+            return Err("helper".into());
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (answer, reply) = mpsc::channel();
+        self.waiting.lock().unwrap().insert(id, answer);
+        let line = json!({"id": id, "method": method, "params": params}).to_string() + "\n";
+        let sent = match self.input.lock().unwrap().as_mut() {
+            Some(pipe) => pipe.write_all(line.as_bytes()).and_then(|_| pipe.flush()).is_ok(),
+            None => false,
+        };
+        if !sent {
+            self.waiting.lock().unwrap().remove(&id);
+            return Err("helper".into());
+        }
+        let reply = reply.recv().map_err(|_| "helper".to_string())?;
+        match reply.get("error") {
+            Some(code) if !code.is_null() => Err(code.as_str().unwrap_or("internal").into()),
+            _ => Ok(reply["result"].clone()),
+        }
+    }
+}
+
+/// The page's way to the helper: `ask(method, params)`, waited for off the main thread.
+#[tauri::command]
+pub async fn ask(helper: tauri::State<'_, Arc<Helper>>, method: String, params: Option<Value>) -> Result<Value, String> {
+    let helper = Arc::clone(&helper);
+    tauri::async_runtime::spawn_blocking(move || helper.request(&method, params.unwrap_or_else(|| json!({}))))
+        .await
+        .map_err(|e| e.to_string())?
+}

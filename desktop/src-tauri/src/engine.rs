@@ -1,0 +1,170 @@
+//! The playback engine, the Mac app's C (Sources/CStemSplitterZAudio, built by build.rs), as Player.swift uses it.
+use serde::Serialize;
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::sync::Mutex;
+use tauri::State;
+
+extern "C" {
+    fn ssz_create() -> *mut c_void;
+    fn ssz_song_new(speed_percent: i32) -> *mut c_void;
+    fn ssz_song_free(song: *mut c_void);
+    fn ssz_song_stem(song: *mut c_void, index: i32, path: *const c_char) -> i32;
+    fn ssz_song_beats(song: *mut c_void, beats: *const f64, count: i32, downbeat: i32, per_bar: i32);
+    fn ssz_song_family(song: *mut c_void, family: i32);
+    fn ssz_use_song(engine: *mut c_void, song: *mut c_void);
+    fn ssz_play(engine: *mut c_void, count_in: i32);
+    fn ssz_pause(engine: *mut c_void);
+    fn ssz_seek(engine: *mut c_void, time: f64);
+    fn ssz_is_playing(engine: *mut c_void) -> i32;
+    fn ssz_position(engine: *mut c_void) -> f64;
+    fn ssz_count(engine: *mut c_void) -> i32;
+    fn ssz_is_waiting(engine: *mut c_void) -> i32;
+    fn ssz_set_level(engine: *mut c_void, source: i32, level: f32);
+    fn ssz_set_on(engine: *mut c_void, source: i32, on: i32);
+    fn ssz_devices_refresh() -> i32;
+    fn ssz_device_name(index: i32) -> *const c_char;
+    fn ssz_device_uid(index: i32) -> *const c_char;
+    fn ssz_device_outputs(index: i32) -> i32;
+    fn ssz_device_is_default(index: i32) -> i32;
+    fn ssz_open(engine: *mut c_void, uid: *const c_char) -> i32;
+    fn ssz_open_outputs(engine: *mut c_void) -> i32;
+}
+
+struct Engine(*mut c_void);
+// The engine is made for this: its functions are called from any one thread at a time, the audio from its own.
+unsafe impl Send for Engine {}
+
+pub struct Player(Mutex<Engine>);
+
+impl Player {
+    /// The engine, playing through the system's default output (if there is one).
+    pub fn new() -> Player {
+        let engine = unsafe { ssz_create() };
+        unsafe { ssz_open(engine, c"".as_ptr()) };
+        Player(Mutex::new(Engine(engine)))
+    }
+
+    fn engine(&self) -> *mut c_void {
+        self.0.lock().unwrap().0
+    }
+}
+
+fn text(c: *const c_char) -> String {
+    if c.is_null() { String::new() } else { unsafe { CStr::from_ptr(c) }.to_string_lossy().into_owned() }
+}
+
+/// A song for the engine: a WAV per stem in the engine's order ("" for one the song has not got), its beats.
+#[tauri::command]
+pub fn load(player: State<Player>, files: Vec<String>, beats: Vec<f64>, downbeat: i32, per_bar: i32, speed: i32,
+            family: i32) -> Result<(), String> {
+    player.load(&files, &beats, downbeat, per_bar, speed, family)
+}
+
+impl Player {
+    pub fn load(&self, files: &[String], beats: &[f64], downbeat: i32, per_bar: i32, speed: i32, family: i32)
+                -> Result<(), String> {
+    let engine = self.engine();
+    unsafe {
+        let song = ssz_song_new(speed);
+        ssz_song_family(song, family);
+        for (index, file) in files.iter().enumerate().filter(|(_, f)| !f.is_empty()) {
+            let path = CString::new(file.as_str()).map_err(|e| e.to_string())?;
+            if ssz_song_stem(song, index as i32, path.as_ptr()) != 0 {
+                ssz_song_free(song);
+                return Err(format!("unreadable: {file}"));
+            }
+        }
+        ssz_song_beats(song, beats.as_ptr(), beats.len() as i32, downbeat, per_bar.max(1));
+        ssz_use_song(engine, song);
+    }
+    Ok(())
+    }
+
+    pub fn play(&self) {
+        unsafe { ssz_play(self.engine(), 0) }
+    }
+
+    pub fn status(&self) -> Status {
+        let engine = self.engine();
+        unsafe {
+            Status { position: ssz_position(engine), playing: ssz_is_playing(engine) != 0,
+                     waiting: ssz_is_waiting(engine) != 0, count: ssz_count(engine),
+                     outputs: ssz_open_outputs(engine) }
+        }
+    }
+
+    pub fn silence(&self) {
+        for source in 0..10 {
+            unsafe { ssz_set_level(self.engine(), source, 0.0) }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn play(player: State<Player>, count_in: bool) {
+    unsafe { ssz_play(player.engine(), count_in as i32) }
+}
+
+#[tauri::command]
+pub fn pause(player: State<Player>) {
+    unsafe { ssz_pause(player.engine()) }
+}
+
+#[tauri::command]
+pub fn seek(player: State<Player>, time: f64) {
+    unsafe { ssz_seek(player.engine(), time) }
+}
+
+#[derive(Serialize, Debug)]
+pub struct Status {
+    pub position: f64,
+    pub playing: bool,
+    pub waiting: bool,
+    pub count: i32,
+    pub outputs: i32,
+}
+
+#[tauri::command]
+pub fn status(player: State<Player>) -> Status {
+    player.status()
+}
+
+/// A source's volume and whether it is heard: stems 0-7, 8 the click, 9 the cues.
+#[tauri::command]
+pub fn mix(player: State<Player>, source: i32, level: f32, on: bool) {
+    let engine = player.engine();
+    unsafe {
+        ssz_set_level(engine, source, level);
+        ssz_set_on(engine, source, on as i32);
+    }
+}
+
+#[derive(Serialize, Debug)]
+pub struct Device {
+    pub name: String,
+    pub uid: String,
+    pub outputs: i32,
+    pub default: bool,
+}
+
+#[tauri::command]
+pub fn devices() -> Vec<Device> {
+    let count = unsafe { ssz_devices_refresh() };
+    (0..count)
+        .map(|i| unsafe {
+            Device { name: text(ssz_device_name(i)), uid: text(ssz_device_uid(i)), outputs: ssz_device_outputs(i),
+                     default: ssz_device_is_default(i) != 0 }
+        })
+        .collect()
+}
+
+/// Plays through the device with this uid ("" for the default); its number of outputs, or an error.
+#[tauri::command]
+pub fn open_device(player: State<Player>, uid: String) -> Result<i32, String> {
+    let engine = player.engine();
+    let uid = CString::new(uid).map_err(|e| e.to_string())?;
+    match unsafe { ssz_open(engine, uid.as_ptr()) } {
+        0 => Ok(unsafe { ssz_open_outputs(engine) }),
+        error => Err(format!("the device did not open ({error})")),
+    }
+}

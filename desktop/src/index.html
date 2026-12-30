@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StemSplitterZ</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <button id="home" class="brand" title="Songs">StemSplitterZ</button>
+    <span id="where" class="where"></span>
+    <span class="grow"></span>
+    <button id="language" class="quiet" title="Language / Bahasa">EN</button>
+  </header>
+
+  <!-- Start: a song file, or a song split before -->
+  <main id="start" class="screen">
+    <section class="target">
+      <h1 data-t="start.title"></h1>
+      <p class="muted" data-t="start.what"></p>
+      <button id="choose" class="primary" data-t="start.choose"></button>
+      <p id="limits" class="small muted"></p>
+    </section>
+    <section>
+      <h2 data-t="start.recent"></h2>
+      <ul id="songs" class="songs"></ul>
+      <p id="nosongs" class="muted" data-t="start.none" hidden></p>
+    </section>
+  </main>
+
+  <!-- Splitting: the helper's progress -->
+  <main id="splitting" class="screen" hidden>
+    <section class="target">
+      <h1 id="splitname"></h1>
+      <p id="stage" class="muted"></p>
+      <div class="meter"><div id="progress"></div></div>
+      <button id="cancel" class="quiet" data-t="split.cancel"></button>
+    </section>
+  </main>
+
+  <!-- Mixer: one row per stem -->
+  <main id="mixer" class="screen" hidden>
+    <section class="transport">
+      <button id="play" class="primary round" title="Space">▶</button>
+      <span id="time" class="time">0:00</span>
+      <input id="seek" type="range" min="0" max="1" step="0.01" value="0">
+      <span id="length" class="time">0:00</span>
+      <span id="facts" class="facts"></span>
+    </section>
+    <section id="rows" class="rows"></section>
+    <section class="row click">
+      <span class="name" data-t="mixer.click"></span>
+      <span class="grow"></span>
+      <button id="clicker" class="toggle" data-t="mixer.off"></button>
+    </section>
+  </main>
+
+  <div id="problem" class="problem" hidden></div>
+  <script src="main.js"></script>
+</body>
+</html>

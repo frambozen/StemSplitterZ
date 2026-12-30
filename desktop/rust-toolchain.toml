@@ -1,0 +1,4 @@
+# The Rust this app is built with, the same on every machine (Tauri 2.13 needs 1.92 or later).
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"

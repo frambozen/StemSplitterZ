@@ -1,12 +1,14 @@
 name: Windows
 # Towards a Windows version: the Python helper's tests and a real split with the model on the processor, and the
 # playback engine built with clang and measured sample by sample, with its WASAPI output (a build machine may
-# have no sound device; then opening one has to fail cleanly). The app itself is macOS only for now.
+# have no sound device; then opening one has to fail cleanly). Then the app (desktop/, Tauri) is built with its
+# installer, and checked: it starts the helper, splits a song and opens it in the engine. The installer does not
+# bring Python and the model yet: it is kept on the run's page only to look at.
 on: [push, pull_request, workflow_dispatch]
 jobs:
   helper:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       PYTHONUTF8: "1"   # as the app starts the helper: text files in UTF-8, not Windows' own code page
     steps:
@@ -29,3 +31,26 @@ jobs:
       - name: Separate with the real model
         working-directory: helper
         run: python -m stemsplitterz selftest
+      - uses: actions/setup-node@v5
+        with: { node-version: "22" }
+      - name: The app and its installer
+        working-directory: desktop
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npx tauri build
+      - name: The app splits a song and plays it
+        shell: bash
+        run: |
+          python -c "
+          import numpy as np, soundfile as sf
+          t = np.arange(20 * 44100) / 44100
+          x = 0.4 * np.sin(2 * np.pi * 55 * t) * (t % 0.5 < 0.12) + 0.1 * np.sin(2 * np.pi * 440 * t)
+          sf.write('check.wav', np.stack([x, x], 1), 44100)"
+          SSZ_PYTHON="$(python -c 'import sys; print(sys.executable)')" \
+            desktop/src-tauri/target/release/stemsplitterz.exe --check check.wav
+      - uses: actions/upload-artifact@v6
+        with:
+          name: StemSplitterZ-windows-preview
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          compression-level: 0   # already compressed
