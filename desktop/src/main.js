@@ -17,14 +17,15 @@ let clickOn = false;
 
 // ---- words, in English and Indonesian, as the Mac app has them
 const WORDS = {
-  "start.title": ["Pisahkan lagu menjadi stem", "Split a song into stems"],
+  "start.title": ["Pisahkan lagu menjadi stem-stemnya", "Split a song into its stems"],
   "start.what": ["Drum, bas, vokal, gitar, piano, dan lainnya, masing-masing dengan volumenya sendiri.",
                  "Drums, bass, vocals, guitar, piano and the rest, each with its own volume."],
-  "start.choose": ["Pilih lagu…", "Choose a song…"],
+  "start.choose": ["Pilih lagu atau seret ke sini", "Choose a song or drop it here"],
   "start.or": ["atau", "or"],
   "start.split": ["Pisahkan", "Split"],
   "start.url": ["Tempel URL YouTube", "Paste a YouTube URL"],
-  "start.recent": ["Lagu terakhir", "Recent songs"],
+  "start.recent": ["Lagu yang sudah dipisahkan", "Songs you have split"],
+  "back": ["‹ Semua lagu", "‹ All songs"],
   "start.none": ["Belum ada lagu yang dipisahkan.", "No songs split yet."],
   "split.cancel": ["Batal", "Cancel"],
   "mixer.click": ["Metronom", "Metronome"],
@@ -43,6 +44,7 @@ function translate() {
   $("language").textContent = lang === "id" ? "ID" : "EN";
   for (const el of document.querySelectorAll("[data-t]")) el.textContent = word(el.dataset.t);
   $("url").placeholder = word("start.url");
+  $("back").textContent = word("back");
   $("clicker").textContent = word(clickOn ? "mixer.on" : "mixer.off");
   if (hello) {
     $("limits").textContent = t(
@@ -86,6 +88,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 
 function show(screen, where = "") {
   for (const id of ["start", "splitting", "mixer"]) $(id).hidden = id !== screen;
+  $("back").hidden = screen === "start";
   $("where").textContent = where;
 }
 
@@ -113,6 +116,12 @@ async function home() {
     problem(message(code));
   }
 }
+
+// A song file dropped on the window, as on the Mac.
+window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload }) => {
+  document.body.classList.toggle("dropping", payload.type === "enter" || payload.type === "over");
+  if (payload.type === "drop" && payload.paths.length && !$("start").hidden) start(ask("split", { path: payload.paths[0] }));
+});
 
 async function choose() {
   const path = await open({ multiple: false, filters: [{ name: t("Audio", "Audio"), extensions: hello?.extensions ?? ["wav", "mp3", "flac", "m4a"] }] });
@@ -316,7 +325,7 @@ async function toggle() {
 }
 
 // ---- wiring
-$("home").onclick = home;
+$("back").onclick = home;
 $("choose").onclick = choose;
 $("cancel").onclick = cancel;
 $("play").onclick = toggle;

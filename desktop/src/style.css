@@ -36,7 +36,8 @@ button.round { width: 40px; height: 40px; border-radius: 50%; padding: 0; }
 
 .bar { display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--line);
        background: var(--panel); position: sticky; top: 0; z-index: 2; }
-.brand { border: 0; background: none; font-weight: 700; font-size: 15px; padding: 4px 0; }
+.brand { font-weight: 700; font-size: 15px; }
+body.dropping .target { border-color: var(--accent); }
 .where { color: var(--muted); }
 .grow { flex: 1; }
 
