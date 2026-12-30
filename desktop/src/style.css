@@ -179,6 +179,36 @@ body.dropping .drop { outline: 3px solid var(--accent); outline-offset: -3px; }
 .icon-small { min-height: 26px; padding: 0 8px; }
 .loopbar { position: absolute; bottom: 0; height: 5px; background: var(--accent); pointer-events: none; }
 
+/* The tab: a header, then eight bars in two rows of four, a transcribed draft to correct. */
+.tabsheet { background: var(--board); border: 1px solid var(--line); flex: none; }
+.tabhead { display: flex; align-items: center; gap: 12px; padding: 10px 14px; flex-wrap: wrap; }
+.segmented.compact { max-width: none; }
+.segmented.compact button { flex: none; padding: 3px 12px; min-height: 28px; }
+.tabjob { display: flex; align-items: center; gap: 8px; }
+.meter.mini { width: 90px; margin: 0; display: inline-block; }
+.meter.mini span { display: block; height: 100%; width: 0; background: var(--accent); }
+.menu { position: relative; }
+.menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: flex; flex-direction: column;
+             background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px; box-shadow: 0 6px 16px rgba(0,0,0,.2); }
+.menu-list button { border: 0; text-align: left; white-space: nowrap; background: transparent; }
+.menu-list button:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.pager { display: flex; align-items: center; gap: 6px; }
+.tabrows { border-top: 1px solid var(--line); padding: 6px 0; }
+.tabrow { position: relative; }
+.tabrow canvas { display: block; width: 100%; cursor: pointer; }
+.tabplay { position: absolute; width: 2px; background: var(--accent); pointer-events: none; display: none; }
+.tabhint { margin: 0; padding: 0 14px 10px; }
+
+/* A tone clip on its track (Alt-click), and its buttons on a line below. */
+.clipblock { position: absolute; top: 2px; bottom: 2px; border: 1.5px solid var(--accent); border-radius: 4px; cursor: grab;
+             background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.clipblock.on { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.clipblock .edge { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
+.clipblock .start { left: -4px; }
+.clipblock .end { right: -4px; }
+.clipbar { display: flex; height: 34px; border-top: 1px solid var(--line); }
+.clipbar .spacer { width: var(--controls); flex: none; }
+
 /* The cues under the chords: each with its name, its time and its voice. */
 .cuelist { display: flex; flex-direction: column; gap: 8px; }
 .cuelist h2 { margin: 0; }

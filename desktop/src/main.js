@@ -41,6 +41,8 @@ let routes = {};          // a source's outputs, where not 1-2
 let devices = [], deviceChoice = "", openDevice = null, seenChanges = -1, outputs = 0;
 let splittingKick = false, splittingGuitar = false, kickProgress = null, leadProgress = null;
 let guitarBy = "model", testTimer = null;
+let tabs = {}, tabStem = "lead", tabTuning = {}, tabJob = null, tabPick = null, tabTyped = null, tabHistory = [], tabSaveTimer = null;
+let clip = null, clipFile = null, previewingClip = false, loopBeforeClip = null, clipTimer = null;
 
 // ---- words, in English and Indonesian, as the Mac app has them
 const WORDS = {
@@ -101,13 +103,14 @@ const WORDS = {
   "outputs": ["Output audio", "Audio outputs"],
   "outputs.all": ["Semua ke 1–2", "Everything to 1–2"],
   "outputs.test": ["Tes output", "Test outputs"],
+  "tab.find": ["Cari tab online", "Find tab online"],
   "fix.chords": ["Perbaiki akor", "Fix the chords"],
   "fix.here": ["Akor di posisi ini", "Chord at this point"],
   "fix.new": ["Mulai akor baru di sini", "Start a new chord here"],
   "fix.remove": ["Hapus akor ini", "Remove this chord"],
   "fix.detect": ["Deteksi ulang", "Detect again"],
-  "shortcuts": ["Pintasan: Spasi putar, Enter kembali ke awal, C tambah cue, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya, Alt-klik trek metronom untuk tempo baru dari bar itu. Klik trek atau akor untuk pindah ke sana; seret untuk menggeser saat diperbesar.",
-                "Shortcuts: Space plays, Enter goes back to the start, C adds a cue, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice, Alt-click the metronome track for a new tempo from that bar. Click a track or a chord to go there; drag to move along when zoomed in."],
+  "shortcuts": ["Pintasan: Spasi putar, Enter kembali ke awal, C tambah cue, Alt-klik trek untuk membuat klip nada, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya, Alt-klik trek metronom untuk tempo baru dari bar itu. Klik trek atau akor untuk pindah ke sana; seret untuk menggeser saat diperbesar.",
+                "Shortcuts: Space plays, Enter goes back to the start, C adds a cue, Alt-click a track for a tone clip, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice, Alt-click the metronome track for a new tempo from that bar. Click a track or a chord to go there; drag to move along when zoomed in."],
 };
 const t = (id, en) => (lang === "id" ? id : en);
 const word = (key) => t(...WORDS[key]);
@@ -364,6 +367,7 @@ async function finish(name) {
     loadVoices();
     watchKick(name);
     watchLead(name);
+    loadTabs(name);
   } catch (code) {
     problem(message(code));
   }
@@ -401,6 +405,7 @@ async function loadVoices() {
 }
 
 function resetPractice() {
+  if (clip) removeClip();
   loop = null;
   tempoPoint = null;
   if (recorder) stopRecording(true);
@@ -427,6 +432,7 @@ async function openSong(name) {
     loadVoices();
     watchKick(name);
     watchLead(name);
+    loadTabs(name);
   } catch (code) {
     problem(message(code));
     home();
@@ -457,6 +463,7 @@ function enterMixer() {
   tempoView();
   guitarView();
   outputsView();
+  tabView();
   $("saveMix").disabled = $("showFolder").disabled = preview;
   applyLevels();
   requestAnimationFrame(redraw);
@@ -495,6 +502,7 @@ function lanes() {
   }));
   waitingText();
   routeViews();
+  clipView();
 }
 
 function waitingText() {
@@ -508,9 +516,13 @@ const toggle = (set, i) => (set.has(i) ? set.delete(i) : set.add(i));
 const heard = (i) => (soloed.size ? soloed.has(i) : !muted.has(i));
 
 function applyLevels() {
-  for (let i = 0; i < 8; i++) invoke("mix", { source: i, level: levels[i], on: heard(i) });
-  invoke("mix", { source: CLICK, level: levels[CLICK], on: clickOn });
-  invoke("mix", { source: CUE, level: levels[CUE], on: voiceOn });
+  // A tone clip is heard as it will be saved: its stem alone, at full level, with no click or cues.
+  const alone = previewingClip && clip ? clip.stem : null;
+  for (let i = 0; i < 8; i++) {
+    invoke("mix", { source: i, level: i === alone ? 1 : levels[i], on: alone !== null ? i === alone : heard(i) });
+  }
+  invoke("mix", { source: CLICK, level: levels[CLICK], on: clickOn && alone === null });
+  invoke("mix", { source: CUE, level: levels[CUE], on: voiceOn && alone === null });
   for (const track of document.querySelectorAll(".track.stem")) {
     const i = Number(track.dataset.stem);
     track.classList.toggle("off", !heard(i));
@@ -600,6 +612,7 @@ function seekable(content) {
       if (dragged) return;
       const time = timeOf(up.clientX - box.left, box.width);
       if (up.altKey && content.closest(".track.tempo")) makeTempoPoint(time);
+      else if (up.altKey && content.closest(".track.stem")) makeClip(Number(content.closest(".track.stem").dataset.stem), time);
       else seek(time);
     };
   });
@@ -643,6 +656,8 @@ function redraw() {
   drawNotReady();
   rail();
   tempoView();
+  clipView();
+  tabView();
   playhead();
 }
 
@@ -855,7 +870,8 @@ async function tick() {
     const now = cueAt(state.position);
     if (now !== tick.cue) { tick.cue = now; rail(); }
     const beat = beatAt(state.position), chord = chordAt(state.position);
-    if (beat !== tick.beat || chord !== tick.chord) { tick.beat = beat; tick.chord = chord; chordView(); byHand(); }
+    if (beat !== tick.beat || chord !== tick.chord) { tick.beat = beat; tick.chord = chord; chordView(); byHand(); tabView(); }
+    tabPlayheads();
   }
   if ((tick.frames = (tick.frames ?? 0) + 1) % 30 === 0) { // about twice a second: devices coming and going
     const changes = await invoke("device_changes");
@@ -1808,6 +1824,616 @@ async function afterStems(name, said, other) {
   }
 }
 
+// ---- tabs: a stem's tab, eight bars a page on the song's own bars (the Mac app's TabSheet)
+const TUNINGS = { standard: [40, 45, 50, 55, 59, 64], half_down: [39, 44, 49, 54, 58, 63], drop_d: [38, 45, 50, 55, 59, 64],
+                  bass: [28, 33, 38, 43], bass_half_down: [27, 32, 37, 42] };
+const GUITAR_TUNINGS = ["standard", "half_down", "drop_d"], BASS_TUNINGS = ["bass", "bass_half_down"];
+const TAB = { margin: 30, top: 18, gap: 15, rhythm: 38 };
+const letter = (midi) => ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"][((midi % 12) + 12) % 12];
+// The stems a tab is made from: the lead once it is apart (the whole guitar until then) and the bass.
+const tabStems = () => [song?.lead ? "lead" : "guitar", "bass"];
+const stemTitle = (stem) => (stem === "lead" ? name(7) : stem === "bass" ? name(1) : name(3));
+
+function tuningName(n) {
+  return { standard: t("Standar (E A D G B E)", "Standard (E A D G B E)"),
+           half_down: t("Turun setengah (E♭ A♭ D♭ G♭ B♭ E♭)", "Half step down (E♭ A♭ D♭ G♭ B♭ E♭)"),
+           drop_d: "Drop D (D A D G B E)", bass: t("Bas standar (E A D G)", "Standard bass (E A D G)"),
+           bass_half_down: t("Bas turun setengah (E♭ A♭ D♭ G♭)", "Bass, half step down (E♭ A♭ D♭ G♭)") }[n] ?? n;
+}
+const shownTuning = () => tabs[tabStem]?.tuning_name ?? tabTuning[tabStem] ?? (tabStem === "bass" ? "bass" : "standard");
+const shownTab = () => tabs[tabStem] ?? { tuning_name: shownTuning(), tuning: TUNINGS[shownTuning()] ?? [], notes: [] };
+
+// Where a time falls in beats, and back (the Mac app's beatPlace and beatTime).
+function beatPlace(time, beats) {
+  const n = beats.length;
+  if (n < 2) return time * 2;
+  if (time <= beats[0]) return (time - beats[0]) / (beats[1] - beats[0]);
+  if (time >= beats[n - 1]) return n - 1 + (time - beats[n - 1]) / (beats[n - 1] - beats[n - 2]);
+  let lo = 0, hi = n;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (beats[m] < time) lo = m + 1; else hi = m; }
+  return lo - 1 + (time - beats[lo - 1]) / (beats[lo] - beats[lo - 1]);
+}
+function beatTime(place, beats) {
+  const n = beats.length;
+  if (n < 2) return place / 2;
+  if (place <= 0) return beats[0] + place * (beats[1] - beats[0]);
+  if (place >= n - 1) return beats[n - 1] + (place - (n - 1)) * (beats[n - 1] - beats[n - 2]);
+  const k = Math.floor(place);
+  return beats[k] + (place - k) * (beats[k + 1] - beats[k]);
+}
+const slotOf = (note) => Math.round(beatPlace(note.t, line?.beats ?? []) * 4);
+const timeOfSlot = (slot) => beatTime(slot / 4, line?.beats ?? []);
+
+async function loadTabs(songName) {
+  tabs = {}; tabPick = null; tabHistory = []; tabJob = null;
+  if (!tabStems().includes(tabStem)) tabStem = tabStems()[0];
+  tabView();
+  const found = await ask("tabs", { song: songName }).catch(() => null);
+  if (!found || song?.song !== songName) return;
+  tabs = found.tabs;
+  if (!tabs[tabStem]) tabStem = tabStems().find((s) => tabs[s]) ?? tabStem;
+  tabView();
+  watchTab(songName);
+}
+
+function showTab(stem) { tabStem = stem; tabPick = null; tabView(); }
+
+async function transcribe() {
+  if (!song || preview || tabJob) return;
+  try {
+    await ask("transcribe", { song: song.song, stem: tabStem, tuning: shownTuning() });
+    watchTab(song.song, true);
+  } catch (code) {
+    problem(code === "empty" ? t("Stem ini kosong, jadi tidak ada nada yang bisa ditulis.", "This stem is silent, so there are no notes to write down.")
+      : code === "not_found" ? t("Stem ini belum ada di lagu ini.", "This song has no such stem yet.") : message(code));
+  }
+}
+
+// Follows a tab being transcribed, and shows it when it is done.
+async function watchTab(songName, started = false) {
+  let job = await ask("tab_status", { song: songName }).catch(() => null);
+  if (!job || !(job.state === "working" || (started && job.state !== "none"))) return;
+  while (job.state === "working") {
+    if (song?.song !== songName) return;
+    tabJob = job; tabView();
+    await new Promise((r) => setTimeout(r, 300));
+    const next = await ask("tab_status", { song: songName }).catch(() => null);
+    if (!next) break;
+    job = next;
+  }
+  tabJob = null;
+  if (song?.song !== songName) return;
+  if (job.state === "failed") { tabView(); return problem(message(job.error ?? "internal")); }
+  const found = await ask("tabs", { song: songName }).catch(() => null);
+  if (found && song?.song === songName) {
+    if (job.stem) remember(job.stem);
+    tabs = found.tabs;
+    if (job.stem) tabStem = job.stem;
+    hello = await ask("hello").catch(() => hello);
+  }
+  tabView();
+}
+
+// The same notes in another tuning; with no tab yet, the tuning for the next transcription.
+async function chooseTuning(tuning) {
+  if (!song || tuning === shownTuning()) return;
+  if (!tabs[tabStem]) { tabTuning[tabStem] = tuning; return tabView(); }
+  const stem = tabStem, songName = song.song;
+  await flushTab();
+  try {
+    const tab = await ask("retune_tab", { song: songName, stem, tuning });
+    if (song?.song !== songName) return;
+    remember(stem);
+    tabs[stem] = tab;
+    tabPick = null;
+  } catch (code) {
+    problem(message(code));
+  }
+  tabView();
+}
+
+const tabNoteAt = (place) => shownTab().notes.findIndex((n) => n.string === place.string && slotOf(n) === place.slot);
+function pickTab(place) { tabPick = place; tabTyped = null; tabView(); }
+
+// A digit at the selected place: the fret there; two digits typed quickly make 10-24.
+function typeFret(digit) {
+  const place = tabPick;
+  if (!place) return;
+  let fret = digit;
+  const k = tabNoteAt(place);
+  if (tabTyped && tabTyped.place.slot === place.slot && tabTyped.place.string === place.string
+      && performance.now() - tabTyped.at < 1000 && k >= 0 && shownTab().notes[k].fret * 10 + digit <= 24) {
+    fret = shownTab().notes[k].fret * 10 + digit;
+  }
+  tabTyped = { place, at: performance.now() };
+  changeTab((tab) => {
+    const i = tab.notes.findIndex((n) => n.string === place.string && slotOf(n) === place.slot);
+    if (i >= 0) tab.notes[i].fret = fret;
+    else {
+      tab.notes.push({ t: timeOfSlot(place.slot), string: place.string, fret });
+      tab.notes.sort((a, b) => a.t - b.t || a.string - b.string);
+    }
+  });
+}
+
+function removeTabNote() {
+  if (!tabPick || tabNoteAt(tabPick) < 0) return;
+  const place = tabPick;
+  tabTyped = null;
+  changeTab((tab) => { tab.notes = tab.notes.filter((n) => !(n.string === place.string && slotOf(n) === place.slot)); });
+}
+
+// Moves the selection by 16ths and strings (up is the next higher string).
+function moveTabPick(slots, strings) {
+  if (!tabPick) return;
+  const place = { slot: tabPick.slot + slots, string: Math.min(Math.max(0, tabPick.string + strings), shownTab().tuning.length - 1) };
+  pickTab(place);
+  if (!state.playing) seek(timeOfSlot(place.slot) - EDGE); // the page, and Space, follow
+}
+
+function undoTab() {
+  const last = tabHistory.pop();
+  if (!last || !song) return;
+  tabStem = last.stem;
+  tabPick = null;
+  if (last.tab) { tabs[last.stem] = last.tab; saveTab(last.stem); }
+  else { delete tabs[last.stem]; removeTab(last.stem); } // there was no tab before: none again
+  tabView();
+}
+
+async function deleteTab() {
+  if (!tabs[tabStem]) return;
+  const sure = await window.__TAURI__.dialog.ask(
+    t("Termasuk perbaikannya. Ctrl+Z mengembalikannya.", "Corrections and all. Ctrl+Z brings it back."),
+    { title: t(`Hapus tab ${stemTitle(tabStem)}?`, `Delete the ${stemTitle(tabStem)} tab?`), kind: "warning",
+      okLabel: t("Hapus", "Delete"), cancelLabel: t("Batal", "Cancel") }).catch(() => false);
+  if (!sure) return;
+  const stem = tabStem;
+  remember(stem);
+  delete tabs[stem];
+  tabPick = null;
+  removeTab(stem);
+  tabView();
+}
+
+function removeTab(stem) {
+  if (!song) return;
+  clearTimeout(tabSaveTimer);
+  tabSaveTimer = null;
+  ask("delete_tab", { song: song.song, stem }).catch((code) => problem(message(code)));
+}
+
+function remember(stem) {
+  tabHistory.push({ stem, tab: tabs[stem] ? JSON.parse(JSON.stringify(tabs[stem])) : null });
+  if (tabHistory.length > 100) tabHistory.shift();
+}
+
+function changeTab(change) {
+  const stem = tabStem, tab = JSON.parse(JSON.stringify(shownTab()));
+  remember(stem);
+  change(tab);
+  tabs[stem] = tab;
+  saveTab(stem);
+  tabView();
+}
+
+// Saved shortly after the last change, so typing two digits is one save.
+function saveTab(stem) {
+  if (!song) return;
+  const songName = song.song;
+  clearTimeout(tabSaveTimer);
+  tabSaveTimer = setTimeout(() => { tabSaveTimer = null; writeTab(songName, stem); }, 500);
+}
+
+async function flushTab() {
+  if (!tabSaveTimer || !song) return;
+  clearTimeout(tabSaveTimer);
+  tabSaveTimer = null;
+  for (const stem of Object.keys(tabs)) await writeTab(song.song, stem);
+}
+
+async function writeTab(songName, stem) {
+  const tab = tabs[stem];
+  if (!tab) return;
+  try {
+    await ask("save_tab", { song: songName, stem,
+      tab: { tuning_name: tab.tuning_name, notes: tab.notes.map((n) => ({ t: n.t, string: n.string, fret: n.fret })) } });
+  } catch (code) {
+    problem(message(code));
+  }
+}
+
+// A song's name as a search: "Guns N' Roses - Sweet Child O' Mine (Lyrics)" is "Guns N' Roses Sweet Child O' Mine".
+function tabSearch(title) {
+  let text = title.replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】/g, " ");
+  text = text.replace(/\b(official\s+)?(lyrics?|lirik|lyric video|music video|audio|video)\s*$/i, " ");
+  text = text.replace(/\s(feat|ft)\b.*$/i, " "); // featured artists
+  text = text.replace(/\s+[-–—|]\s+/g, " ");
+  return text.split(/\s+/).filter(Boolean).join(" ");
+}
+
+function findTab(site) {
+  $("sites").hidden = true;
+  if (!song) return;
+  const query = encodeURIComponent(tabSearch(song.song));
+  const url = site === "songsterr" ? `https://www.songsterr.com/?pattern=${query}`
+                                   : `https://www.ultimate-guitar.com/search.php?search_type=title&value=${query}`;
+  invoke("open_web", { url, title: site === "songsterr" ? "Songsterr" : "Ultimate Guitar" }).catch((code) => problem(String(code)));
+}
+
+// The page on show: where the selection is while editing, otherwise where the song is.
+function tabPage() {
+  const perBar = Math.max(1, line?.per_bar ?? 4), downbeat = line?.downbeat ?? 0;
+  let bar;
+  if (tabPick && !state.playing) bar = Math.floor((tabPick.slot / 4 - downbeat) / perBar);
+  else { const beat = beatAt(state.position); bar = beat < downbeat ? 0 : Math.floor((beat - downbeat) / perBar); }
+  return Math.floor(Math.max(0, bar) / 8);
+}
+
+function tabView() {
+  $("tabSheet").hidden = preview || !song;
+  if (!song || preview) return;
+  const made = !!tabs[tabStem], perBar = Math.max(1, line?.per_bar ?? 4), page = tabPage();
+  $("tabStems").replaceChildren(...tabStems().map((stem) => {
+    const b = document.createElement("button");
+    b.textContent = stemTitle(stem);
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", stem === tabStem);
+    b.onclick = () => showTab(stem);
+    return b;
+  }));
+  if (document.activeElement !== $("tabTuning")) {
+    $("tabTuning").replaceChildren(...(tabStem === "bass" ? BASS_TUNINGS : GUITAR_TUNINGS).map((n) => new Option(tuningName(n), n)));
+    $("tabTuning").value = shownTuning();
+  }
+  $("tabTuning").title = t("Dengan tab yang sudah ada, nada yang sama diberi senar dan fret baru.", "With a tab already there, the same notes get new strings and frets.");
+  $("tabJob").hidden = !tabJob;
+  if (tabJob) {
+    $("tabProgress").style.width = `${tabJob.progress * 100}%`;
+    $("tabStage").textContent = tabJob.stage === "fetching" ? t("Mengunduh model nada…", "Downloading the note model…") : t("Mendengarkan nada…", "Listening for notes…");
+  }
+  // Only where this computer can run the note model; tabs found online work everywhere.
+  $("transcribe").hidden = !!tabJob || !model("notes");
+  $("transcribe").textContent = made ? t("Tulis ulang", "Transcribe again") : t("Tulis tab", "Transcribe");
+  $("transcribe").disabled = splittingGuitar && tabStem !== "bass";
+  $("transcribe").title = made ? t("Menggantikan tab ini, termasuk perbaikannya (Ctrl+Z membatalkan).", "Replaces this tab, corrections and all (Ctrl+Z undoes it).")
+                               : t("Membuat draf tab dari stem ini.", "Makes a draft tab from this stem.");
+  $("deleteTab").hidden = !!tabJob || !made;
+  $("deleteTab").title = t("Hapus tab ini", "Delete this tab");
+  $("deleteTab").setAttribute("aria-label", $("deleteTab").title);
+  $("findTab").textContent = `🌐 ${word("tab.find")}`;
+  $("findTab").title = t("Buka tab lagu ini di Songsterr atau Ultimate Guitar, di jendela tersendiri.", "Look up this song's tab on Songsterr or Ultimate Guitar, in a window of its own.");
+  $("tabPager").hidden = !made;
+  $("tabBars").textContent = t(`Birama ${page * 8 + 1}–${page * 8 + 8}`, `Bars ${page * 8 + 1}–${page * 8 + 8}`);
+  $("tabPrev").disabled = page === 0;
+  $("tabNext").disabled = (line?.beats?.length ?? 0) <= (line?.downbeat ?? 0) + (page + 1) * 8 * perBar;
+  $("tabPrev").title = t("8 birama sebelumnya", "Previous 8 bars");
+  $("tabNext").title = t("8 birama berikutnya", "Next 8 bars");
+  $("tabHint").textContent = !made && !tabJob
+    ? t("Belum ada tab untuk bagian ini. Tulis tab membuat draf dari stem-nya, atau cari tab online.", "No tab for this part yet. Transcribe makes a draft from its stem, or find a tab online.")
+    : t("Draf otomatis, jadi periksa dengan telinga. Klik senar pada satu ketukan 1/16, ketik fret (dua angka untuk 10–24), Delete menghapus, panah berpindah (Shift: satu ketukan), Esc selesai, Ctrl+Z batal.",
+        "An automatic draft: check it by ear. Click a string at a 16th, type the fret (two digits for 10–24), Delete removes, arrows move (Shift: a beat), Esc lets go, Ctrl+Z undoes.");
+  $("tabRows").hidden = !made;
+  if (made) [...$("tabRows").children].forEach((row, k) => drawTabRow(row, page * 8 + k * 4));
+}
+
+function turnTab(page) {
+  tabPick = null;
+  const perBar = Math.max(1, line?.per_bar ?? 4), at = (line?.downbeat ?? 0) + page * 8 * perBar;
+  if (line?.beats?.[at] !== undefined) seek(line.beats[at] - EDGE);
+  tabView();
+}
+
+// Four bars of tab: the strings, the bar lines, the rhythm, the frets and the selection.
+function drawTabRow(row, firstBar) {
+  const tab = shownTab(), strings = Math.max(1, tab.tuning.length);
+  const perBar = Math.max(1, line?.per_bar ?? 4), first = ((line?.downbeat ?? 0) + firstBar * perBar) * 4, count = 16 * perBar;
+  const el = row.querySelector("canvas");
+  el.style.height = `${TAB.top + TAB.gap * (strings - 1) + TAB.rhythm}px`;
+  const { g, w } = canvas(el);
+  const step = (w - TAB.margin - 8) / count;
+  Object.assign(row.dataset, { first, count, step, strings });
+  const x = (slot) => TAB.margin + slot * step, y = (string) => TAB.top + (strings - 1 - string) * TAB.gap;
+  const ink = css("--ink"), muted = css("--muted"), board = css("--board"), accent = css("--accent");
+  g.font = font(11); g.textAlign = "center"; g.textBaseline = "middle";
+  g.strokeStyle = muted; g.globalAlpha = 0.55; g.lineWidth = 1;
+  g.beginPath();
+  for (let s = 0; s < strings; s++) { g.moveTo(TAB.margin, y(s)); g.lineTo(x(count), y(s)); }
+  g.stroke();
+  g.globalAlpha = 1; g.fillStyle = muted;
+  for (let s = 0; s < strings; s++) g.fillText(tab.tuning[s] !== undefined ? letter(tab.tuning[s]) : "", TAB.margin / 2, y(s));
+  g.strokeStyle = ink; g.lineWidth = 1.2; g.textAlign = "left"; g.font = font(10);
+  g.beginPath();
+  for (let bar = 0; bar <= 4; bar++) {
+    const at = x(bar * perBar * 4);
+    g.moveTo(at, y(strings - 1)); g.lineTo(at, y(0));
+    if (bar < 4) g.fillText(String(firstBar + bar + 1), at + 3, TAB.top - 11);
+  }
+  g.stroke();
+  const notes = tab.notes.map((n) => [slotOf(n) - first, n]).filter(([slot]) => slot >= 0 && slot < count);
+  const width = Math.max(step, 14);
+  for (let bar = 0; bar < 4; bar++) {
+    const start = bar * perBar * 4;
+    const onsets = new Set(notes.map(([slot]) => slot).filter((slot) => slot >= start && slot < start + perBar * 4).map((slot) => slot - start));
+    drawRhythm(g, rhythm(onsets, perBar), (slot) => x(start + slot) + width / 2, y(0) + 9, y(0) + TAB.rhythm - 6, ink);
+  }
+  const pick = tabPick && tabPick.slot >= first && tabPick.slot < first + count ? { slot: tabPick.slot - first, string: tabPick.string } : null;
+  if (pick) {
+    g.fillStyle = accent; g.globalAlpha = 0.3;
+    g.fillRect(x(pick.slot), y(pick.string) - TAB.gap / 2, width, TAB.gap);
+    g.globalAlpha = 1; g.strokeStyle = accent; g.lineWidth = 1;
+    g.strokeRect(x(pick.slot), y(pick.string) - TAB.gap / 2, width, TAB.gap);
+  }
+  g.textAlign = "center"; g.font = `600 12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
+  for (const [slot, note] of notes) {
+    const text = String(note.fret), middleX = x(slot) + width / 2, middleY = y(note.string), wide = text.length > 1 ? 15 : 9;
+    if (!(pick && pick.slot === slot && pick.string === note.string)) { g.fillStyle = board; g.fillRect(middleX - wide / 2, middleY - 6, wide, 12); }
+    g.fillStyle = ink;
+    g.fillText(text, middleX, middleY);
+  }
+}
+
+// How a bar's notes are written in time (the Mac app's rhythm): rests, long notes and beamed groups, in 16ths.
+// A tab keeps only when notes start, so each lasts until the next one.
+function rhythm(onsets, perBar) {
+  const size = perBar * 4, sorted = [...onsets].filter((s) => s >= 0 && s < size).sort((a, b) => a - b), marks = [];
+  const inBeat = (b) => sorted.filter((s) => s >= b * 4 && s < b * 4 + 4);
+  let beat = 0;
+  while (beat < perBar) {
+    const start = beat * 4, inside = inBeat(beat);
+    if (!inside.length) {
+      let empty = 1;
+      while (beat + empty < perBar && !inBeat(beat + empty).length) empty++;
+      if (beat === 0 && empty === perBar) { marks.push({ rest: size / 2 - 1, length: 16 }); break; } // a whole bar's rest
+      let left = empty;
+      while (left > 0) {
+        const two = left >= 2 && beat % 2 === 0 && perBar % 2 === 0;
+        marks.push({ rest: beat * 4, length: two ? 8 : 4 });
+        beat += two ? 2 : 1;
+        left -= two ? 2 : 1;
+      }
+      continue;
+    }
+    if (inside.length === 1 && inside[0] === start) {
+      const gap = (sorted.find((s) => s > start) ?? size) - start;
+      if (gap >= 4) {
+        const length = [16, 12, 8, 4].find((l) => l <= gap && (l < 8 || beat % 2 === 0) && (l < 12 || beat === 0)) ?? 4;
+        marks.push({ long: start, length });
+        beat += length / 4;
+        continue;
+      }
+    }
+    if (inside[0] > start) { // a rest before the first note in the beat: an eighth, a sixteenth, or both
+      const gap = inside[0] - start;
+      if (gap >= 2) marks.push({ rest: start, length: 2 });
+      if (gap % 2 === 1) marks.push({ rest: start + gap - 1, length: 1 });
+    }
+    marks.push({ group: inside.map((slot, k) => ({ slot, length: (k + 1 < inside.length ? inside[k + 1] : start + 4) - slot })) });
+    beat++;
+  }
+  return marks;
+}
+
+// Stems hang from `top`; beams sit at `bottom`. `x(slot)`: the middle of a 16th within the bar.
+function drawRhythm(g, marks, x, top, bottom, ink) {
+  g.strokeStyle = ink; g.fillStyle = ink; g.lineWidth = 1.2;
+  const beam = (from, to, level) => g.fillRect(Math.min(from, to), bottom - 3 - level * 5, Math.abs(to - from) + 1.2, 3);
+  const dot = (cx, cy) => { g.beginPath(); g.arc(cx + 4.6, cy, 1.6, 0, Math.PI * 2); g.fill(); };
+  const stem = (cx, y1, y2) => { g.beginPath(); g.moveTo(cx, y1); g.lineTo(cx, y2); g.stroke(); };
+  for (const mark of marks) {
+    if (mark.rest !== undefined) restGlyph(g, mark.length, x(mark.rest), (top + bottom) / 2);
+    else if (mark.long !== undefined) { // a quarter, half or whole: a stem, shorter for a half; none for a whole
+      const at = x(mark.long);
+      if (mark.length < 16) stem(at, top, mark.length >= 8 ? (top + bottom) / 2 : bottom);
+      if (mark.length === 12 || mark.length === 6) dot(at, mark.length >= 8 ? (top + bottom) / 2 : bottom);
+    } else { // the notes inside one beat, beamed together
+      const notes = mark.group;
+      for (const n of notes) stem(x(n.slot), top, bottom);
+      if (notes.length === 1) { // alone: flags
+        const at = x(notes[0].slot);
+        for (let level = 0; level < (notes[0].length === 1 ? 2 : 1); level++) {
+          const fy = bottom - level * 5;
+          g.beginPath(); g.moveTo(at, fy); g.quadraticCurveTo(at + 6, fy - 2, at + 7, fy - 9); g.lineTo(at + 6, fy - 8);
+          g.quadraticCurveTo(at + 4, fy - 3, at, fy - 3); g.closePath(); g.fill();
+        }
+        if (notes[0].length === 3) dot(at, bottom);
+        continue;
+      }
+      beam(x(notes[0].slot), x(notes[notes.length - 1].slot), 0);
+      notes.forEach((n, k) => {
+        if (n.length === 3) dot(x(n.slot), bottom - 6);
+        if (n.length !== 1) return;
+        if (k + 1 < notes.length && notes[k + 1].length === 1) beam(x(n.slot), x(notes[k + 1].slot), 1);
+        else if (!(k > 0 && notes[k - 1].length === 1)) beam(x(n.slot), x(n.slot) + (k === 0 ? 6 : -6), 1); // a short beam
+      });
+    }
+  }
+}
+
+function restGlyph(g, length, cx, cy) {
+  g.beginPath();
+  if (length === 1 || length === 2) { // an eighth rest; a sixteenth has two hooks
+    g.moveTo(cx + 3, cy - 6); g.lineTo(cx - 1, cy + 7); g.stroke();
+    for (let hook = 0; hook < (length === 1 ? 2 : 1); hook++) {
+      const hy = cy - 5 + hook * 5;
+      g.beginPath(); g.arc(cx - 2.2, hy, 1.8, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.moveTo(cx - 2, hy + 1); g.quadraticCurveTo(cx, hy + 2, cx + 3 - hook * 1.5, hy - 1); g.stroke();
+    }
+  } else if (length === 4) { // a quarter rest
+    g.moveTo(cx - 2, cy - 8); g.lineTo(cx + 2, cy - 3); g.lineTo(cx - 2, cy + 1); g.lineTo(cx + 2, cy + 5);
+    g.quadraticCurveTo(cx - 4, cy + 4, cx, cy + 9); g.stroke();
+  } else { // a half rest sits on a line, a whole rest hangs from one
+    g.moveTo(cx - 7, cy); g.lineTo(cx + 7, cy); g.stroke();
+    g.fillRect(cx - 4.5, length >= 16 ? cy : cy - 3.5, 9, 3.5);
+  }
+}
+
+// Where the song is, across the tab; moved many times a second, so on its own.
+function tabPlayheads() {
+  if ($("tabRows").hidden) return;
+  const place = beatPlace(state.position + EDGE, line?.beats ?? []) * 4;
+  for (const row of $("tabRows").children) {
+    const head = row.querySelector(".tabplay"), at = place - Number(row.dataset.first);
+    const shows = at >= 0 && at < Number(row.dataset.count);
+    head.style.display = shows ? "block" : "none";
+    if (shows) {
+      head.style.left = `${TAB.margin + at * Number(row.dataset.step)}px`;
+      head.style.top = `${TAB.top - 6}px`;
+      head.style.height = `${TAB.gap * (Number(row.dataset.strings) - 1) + 12}px`;
+    }
+  }
+}
+
+for (const row of $("tabRows").children) {
+  row.querySelector("canvas").addEventListener("pointerdown", (e) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const step = Number(row.dataset.step), first = Number(row.dataset.first), count = Number(row.dataset.count);
+    const strings = Number(row.dataset.strings);
+    const slot = (e.clientX - box.left - TAB.margin) / step;
+    if (slot < 0 || slot >= count) return pickTab(null);
+    const string = Math.min(Math.max(0, strings - 1 - Math.round((e.clientY - box.top - TAB.top) / TAB.gap)), strings - 1);
+    document.activeElement?.blur(); // typed digits go to the tab, not a cue name
+    pickTab({ slot: first + Math.floor(slot), string });
+  });
+}
+
+// ---- tone clips: a few seconds of one stem, heard alone and saved as a file for TONE3000's search by audio
+const CLIP_SHORTEST = 5, CLIP_LONGEST = 20, CLIP_FIRST = 10;
+
+function makeClip(stem, time) {
+  if (!song || preview || (stem === 6 && !song.kick) || (stem === 7 && !song.lead)) return;
+  stopClipPreview();
+  const length = Math.min(CLIP_FIRST, song.seconds), start = Math.min(Math.max(0, time), Math.max(0, song.seconds - length));
+  changeClip({ stem, start, end: start + length });
+}
+
+function changeClip(fresh) {
+  clip = fresh;
+  clipView();
+  prepareClipFile();
+  if (previewingClip) loopClip();
+}
+
+function moveClip(start) {
+  const length = clip.end - clip.start;
+  const at = Math.min(Math.max(0, start), Math.max(0, song.seconds - length));
+  changeClip({ ...clip, start: at, end: at + length });
+}
+
+// Moves one edge, keeping the clip 5 to 20 seconds long and inside the song.
+function resizeClip(start, end) {
+  const sized = { ...clip };
+  if (start !== undefined) sized.start = Math.min(Math.max(0, start, sized.end - CLIP_LONGEST), sized.end - CLIP_SHORTEST);
+  if (end !== undefined) sized.end = Math.max(Math.min(song.seconds, end, sized.start + CLIP_LONGEST), sized.start + CLIP_SHORTEST);
+  changeClip(sized);
+}
+
+function removeClip() {
+  stopClipPreview();
+  clip = null;
+  clipFile = null;
+  clearTimeout(clipTimer);
+  clipView();
+}
+
+function toggleClipPreview() { if (previewingClip) stopClipPreview(); else startClipPreview(); }
+
+// The clip's track alone, round and round over the clip; the song's own loop, mute and solo come back after.
+function startClipPreview() {
+  if (!clip || previewingClip) return;
+  loopBeforeClip = loop;
+  previewingClip = true;
+  loopClip();
+  applyLevels();
+  seek(clip.start);
+  if (!state.playing && state.outputs > 0) invoke("play", { countIn: false });
+  clipView();
+}
+
+function loopClip() { loop = [clip.start, clip.end]; load(); }
+
+function stopClipPreview() {
+  if (!previewingClip) return;
+  invoke("pause");
+  previewingClip = false;
+  loop = loopBeforeClip;
+  loopBeforeClip = null;
+  applyLevels();
+  load();
+  clipView();
+}
+
+// The clip as a file, written a moment after it last changed: mono at 48 kHz, as TONE3000's search by audio takes it.
+function prepareClipFile() {
+  clearTimeout(clipTimer);
+  clipFile = null;
+  if (!clip || !song) return;
+  const wanted = { ...clip }, songName = song.song;
+  clipTimer = setTimeout(async () => {
+    const stamp = (s) => { const whole = Math.round(s); return `${Math.floor(whole / 60)}m${String(whole % 60).padStart(2, "0")}s`; };
+    try {
+      const folder = await invoke("clip_folder");
+      const file = `${songName} – ${name(wanted.stem)} ${stamp(wanted.start)}–${stamp(wanted.end)}.wav`.replace(/[\\/:*?"<>|]/g, "-");
+      const path = await ask("export_clip", { song: songName, stem: CODES[wanted.stem], start: wanted.start, end: wanted.end,
+                                              path: `${folder}/${file}`, search: true });
+      if (clip && clip.stem === wanted.stem && clip.start === wanted.start && clip.end === wanted.end) { clipFile = path; clipView(); }
+    } catch (code) {
+      problem(message(code));
+    }
+  }, 300);
+}
+
+// The clip on its track (drag it, or an edge for 5 to 20 seconds), and its buttons on a line below.
+function clipView() {
+  document.querySelectorAll(".clipblock, .clipbar").forEach((el) => el.remove());
+  if (!clip || !song) return;
+  const track = document.querySelector(`.track.stem[data-stem="${clip.stem}"]`);
+  if (!track) return;
+  const content = track.querySelector(".content"), w = content.clientWidth;
+  const block = document.createElement("div");
+  block.className = `clipblock${previewingClip ? " on" : ""}`;
+  block.innerHTML = '<i class="edge start"></i><i class="edge end"></i>';
+  const left = xOf(clip.start, w), right = xOf(clip.end, w);
+  block.style.left = `${left}px`;
+  block.style.width = `${Math.max(12, right - left)}px`;
+  block.addEventListener("pointerdown", (down) => {
+    down.stopPropagation();
+    down.preventDefault();
+    const start = { ...clip }, perPixel = span() / Math.max(w, 1), edge = down.target.closest(".edge");
+    const move = (e) => {
+      const moved = (e.clientX - down.clientX) * perPixel;
+      if (edge?.classList.contains("start")) resizeClip(start.start + moved, undefined);
+      else if (edge) resizeClip(undefined, start.end + moved);
+      else moveClip(start.start + moved);
+    };
+    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  });
+  content.append(block);
+  const bar = document.createElement("div");
+  bar.className = "clipbar";
+  bar.innerHTML = `<div class="spacer"></div><div class="place-bar"><div class="box">
+      <span class="muted digits"></span><button class="icon-small play"></button><button class="icon-small show"></button><button class="icon-small x">✕</button>
+    </div></div>`;
+  const box = bar.querySelector(".box");
+  box.children[0].textContent = `${(clip.end - clip.start).toFixed(1)} s`;
+  const play = box.querySelector(".play"), show = box.querySelector(".show"), x = box.querySelector(".x");
+  play.textContent = previewingClip ? "■" : "▶";
+  play.title = t("Dengarkan klip ini saja (Spasi)", "Hear this clip alone (Space)");
+  play.onclick = toggleClipPreview;
+  const windows = navigator.userAgent.includes("Windows");
+  show.textContent = windows ? t("Tampilkan klip di Explorer", "Show clip in Explorer") : t("Tampilkan klip di Finder", "Show clip in Finder");
+  show.title = t("Seret file klip ini ke Audio di kotak pencarian TONE3000 untuk mencari capture amp yang paling mirip",
+                 "Drag the clip's file onto Audio in TONE3000's search box to find the amp captures that sound most like it");
+  show.disabled = !clipFile;
+  show.onclick = () => clipFile && invoke("reveal_file", { path: clipFile }).catch((code) => problem(message(code)));
+  x.title = t("Hapus klip (Esc)", "Remove the clip (Esc)");
+  x.onclick = removeClip;
+  track.after(bar);
+  box.style.left = `${Math.min(Math.max(0, left), Math.max(0, bar.querySelector(".place-bar").clientWidth - box.offsetWidth))}px`;
+}
+
 // ---- the sidebar: the key and scale
 function keyView() {
   const scale = line?.scale;
@@ -1869,6 +2495,14 @@ $("higher").onclick = () => want(wanted.speed, wanted.key + 1);
 $("normal").onclick = () => want(100, 0);
 $("chordRoot").onchange = setChord;
 $("addCue").onclick = addCue;
+$("transcribe").onclick = transcribe;
+$("deleteTab").onclick = deleteTab;
+$("tabTuning").onchange = () => chooseTuning($("tabTuning").value);
+$("tabPrev").onclick = () => turnTab(tabPage() - 1);
+$("tabNext").onclick = () => turnTab(tabPage() + 1);
+$("findTab").onclick = () => ($("sites").hidden = !$("sites").hidden);
+for (const b of $("sites").children) b.onclick = () => findTab(b.dataset.site);
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".menu")) $("sites").hidden = true; });
 $("saveMix").onclick = saveMix;
 $("showFolder").onclick = () => song && invoke("show_folder", { path: song.folder }).catch((code) => problem(message(code)));
 $("device").onchange = () => { deviceChoice = $("device").value; ask("save_settings", { change: { device: deviceChoice } }).catch(() => {}); openDevice = null; checkDevices(); };
@@ -1918,13 +2552,33 @@ $("keyMode").onchange = setKey;
 $("sidebarOn").onclick = () => { sidebarOn = !sidebarOn; $("sidebar").hidden = !sidebarOn; requestAnimationFrame(redraw); };
 seekable(document.querySelector(".track.tempo .content"));
 seekable(document.querySelector(".track.cues .content"));
+// Editing a tab: digits write the fret, Delete removes, arrows move (Shift: a beat), Esc lets go; Ctrl+Z undoes.
+function tabKey(e) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { undoTab(); return true; }
+  if (!tabPick || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const shift = e.shiftKey;
+  if (e.key === "Escape") pickTab(null);
+  else if (e.key === "Backspace" || e.key === "Delete") removeTabNote();
+  else if (e.key === "ArrowLeft") moveTabPick(shift ? -4 : -1, 0);
+  else if (e.key === "ArrowRight") moveTabPick(shift ? 4 : 1, 0);
+  else if (e.key === "ArrowUp") moveTabPick(0, 1);
+  else if (e.key === "ArrowDown") moveTabPick(0, -1);
+  else if (/^[0-9]$/.test(e.key) && !e.repeat) typeFret(Number(e.key));
+  else return false;
+  return true;
+}
+
 // No web page menu (Reload, Inspect Element) on a right-click; text fields keep theirs, for copy and paste.
 document.addEventListener("contextmenu", (e) => {
   if (!e.target.closest("input:not([type=range]):not([type=checkbox]), textarea")) e.preventDefault();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.target.matches("input:not([type=range]):not([type=checkbox]), select") || e.metaKey || e.altKey || e.ctrlKey || e.repeat) return;
+  const typing = e.target.matches("input:not([type=range]):not([type=checkbox]), select");
+  if (song && !preview && !$("mixer").hidden && !typing && tabKey(e)) { e.preventDefault(); return; }
+  if (typing || e.metaKey || e.altKey || e.ctrlKey || e.repeat) return;
   if (!song || $("mixer").hidden) return;
+  if (e.key === "Escape" && clip) { e.preventDefault(); return removeClip(); }
+  if (e.key === " " && clip) { e.preventDefault(); return toggleClipPreview(); }
   if (preview && e.key !== " " && e.key !== "Enter") return;
   if (e.key === "Escape" && tempoPoint) { e.preventDefault(); return removeTempoPoint(); }
   if (e.key >= "1" && e.key <= "9") { e.preventDefault(); return jump(Number(e.key) - 1); }

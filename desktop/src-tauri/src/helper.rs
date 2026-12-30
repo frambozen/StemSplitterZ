@@ -158,6 +158,56 @@ pub fn show_folder(path: String) -> Result<(), String> {
     Command::new(opener).arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// A file, selected, in Explorer (Windows) or Finder (macOS): a tone clip, to drag onto TONE3000's search.
+#[tauri::command]
+pub fn reveal_file(path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).is_file() {
+        return Err("not_found".into());
+    }
+    let mut command = if cfg!(windows) {
+        let mut c = Command::new("explorer");
+        c.arg(format!("/select,{path}"));
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = Command::new("open");
+        c.args(["-R", &path]);
+        c
+    } else {
+        let mut c = Command::new("xdg-open");
+        c.arg(std::path::Path::new(&path).parent().unwrap_or(std::path::Path::new(".")));
+        c
+    };
+    command.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// A new folder among the temporary files, for one tone clip (a clip moved by less than a second has the same name).
+#[tauri::command]
+pub fn clip_folder() -> Result<String, String> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let folder = std::env::temp_dir().join("StemSplitterZ clips").join(format!("{stamp}"));
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    Ok(folder.to_string_lossy().into_owned())
+}
+
+/// A song's tabs on Songsterr or Ultimate Guitar, in a window of their own (no other sites; the page gets no way
+/// into the app).
+#[tauri::command]
+pub fn open_web(app: tauri::AppHandle, url: String, title: String) -> Result<(), String> {
+    let allowed = ["https://www.songsterr.com/", "https://www.ultimate-guitar.com/"];
+    if !allowed.iter().any(|site| url.starts_with(site)) {
+        return Err("not allowed".into());
+    }
+    let address = url.parse().map_err(|e: url::ParseError| e.to_string())?;
+    let label = format!("web{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis()).unwrap_or(0));
+    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(address))
+        .title(title)
+        .inner_size(1100.0, 800.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// The page's way to the helper: `ask(method, params)`, waited for off the main thread.
 #[tauri::command]
 pub async fn ask(helper: tauri::State<'_, Arc<Helper>>, method: String, params: Option<Value>) -> Result<Value, String> {
