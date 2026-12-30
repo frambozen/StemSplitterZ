@@ -11,7 +11,7 @@ A single mono rhythm guitar, or a solo panned to one side, cannot be split this
 way; `report` says when that seems to be the case.
 
 `LeadModel` is the other way: a model trained to hear a lead guitar (a Mel-Band
-RoFormer shared by listra92, credited to "Dry Paint Dealer Undr"), run on MLX (on an Intel Mac's AMD GPU,
+RoFormer shared by listra92, credited to "Dry Paint Dealer Undr"), run on MLX (on a good enough GPU,
 `TorchLeadModel`, in PyTorch).
 It does not depend on the mix, and the rhythm is again what is left. Its licence
 is unverified: the repository is tagged openrail++, with no text, and it
@@ -126,7 +126,7 @@ def lead_config() -> dict:
 
 
 class TorchLeadModel:
-    """The lead guitar model in PyTorch (roformer.py), on an Intel Mac's AMD GPU: `lead(stem)` as LeadModel's."""
+    """The lead guitar model in PyTorch (roformer.py), on a good enough GPU: `lead(stem)` as LeadModel's."""
 
     def __init__(self, fetching=None):
         from . import checkpoint, engine, roformer
@@ -140,12 +140,12 @@ class TorchLeadModel:
 
     def lead(self, stem: np.ndarray, step=None) -> np.ndarray:
         import torch
-        from .engine import demix, gpu, trial
+        from .engine import demix, free_gpu, gpu, trial
 
         def forward(pieces):
             with torch.no_grad():
                 out = self.model(torch.from_numpy(pieces)).numpy()
-            torch.mps.empty_cache()
+            free_gpu()
             return out
 
         with trial("lead-rhythm", "The lead/rhythm model"):
@@ -154,7 +154,7 @@ class TorchLeadModel:
 
 
 def lead_model(fetching=None):
-    """The lead model this Mac runs: MLX on Apple silicon, PyTorch on an Intel Mac's AMD GPU."""
+    """The lead model this Mac runs: MLX on Apple silicon, PyTorch on a good enough GPU."""
     from . import engine
     kind = engine.default_engine()
     return ToneLead() if kind == "fake" else LeadModel(fetching) if kind == "mlx" else TorchLeadModel(fetching)

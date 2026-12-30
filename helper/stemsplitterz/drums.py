@@ -1,7 +1,7 @@
 """Splitting the kick drum off the drum stem.
 
 DrumSep (MDX23C, 5 stems: kick, snare, toms, hi-hat, cymbals, by jarredou) hears each
-piece of a kit; only its kick is kept. On MLX on Apple silicon, in PyTorch on an Intel Mac's AMD GPU. The drums are then the drum stem minus that
+piece of a kit; only its kick is kept. On MLX on Apple silicon, in PyTorch on a good enough GPU. The drums are then the drum stem minus that
 kick, so the two always add back up to it, and anything DrumSep cannot place (hand
 percussion such as congas) stays with the drums. The author's own upload is gone;
 this is the copy on two independent mirrors, which match. No licence was published.
@@ -70,7 +70,7 @@ class KickModel:
 
 
 class TorchKickModel:
-    """DrumSep in PyTorch (mdx23c.py), on an Intel Mac's AMD GPU: `kick(drums)` as KickModel's."""
+    """DrumSep in PyTorch (mdx23c.py), on a good enough GPU: `kick(drums)` as KickModel's."""
 
     def __init__(self, fetching=None):
         from . import checkpoint, engine, mdx23c
@@ -86,12 +86,12 @@ class TorchKickModel:
 
     def kick(self, drums: np.ndarray, step=None) -> np.ndarray:
         import torch
-        from .engine import demix, gpu, trial
+        from .engine import demix, free_gpu, gpu, trial
 
         def forward(pieces):
             with torch.no_grad():
                 out = self.model(torch.from_numpy(pieces))[:, self.index:self.index + 1].numpy()
-            torch.mps.empty_cache()
+            free_gpu()
             return out
 
         with trial("drumsep", "DrumSep"):
@@ -100,7 +100,7 @@ class TorchKickModel:
 
 
 def model(fetching=None):
-    """The kick model this Mac runs: MLX on Apple silicon, PyTorch on an Intel Mac's AMD GPU."""
+    """The kick model this Mac runs: MLX on Apple silicon, PyTorch on a good enough GPU."""
     from . import engine
     kind = engine.default_engine()
     return ToneKick() if kind == "fake" else KickModel(fetching) if kind == "mlx" else TorchKickModel(fetching)

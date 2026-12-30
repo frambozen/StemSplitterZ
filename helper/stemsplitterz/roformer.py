@@ -1,4 +1,4 @@
-"""BS-RoFormer and Mel-Band RoFormer in PyTorch, for Intel Macs with an AMD GPU, where MLX (Apple silicon) is
+"""BS-RoFormer and Mel-Band RoFormer in PyTorch, for a good enough GPU (an Intel Mac's AMD Radeon, an NVIDIA card), where MLX (Apple silicon) is
 not there: High quality (BS-RoFormer SW) and the lead guitar (a Mel-Band RoFormer).
 
 lucidrains' designs as ZFTurbo trains them, so the weights load as they are (their names included); they split

@@ -1312,19 +1312,22 @@ def test_gpu_models_on_an_intel_mac_only_with_a_working_amd_gpu(monkeypatch):
     gpu_models = ("bs-roformer-sw", "lead-rhythm", "drumsep")
     monkeypatch.setattr(engine, "default_engine", lambda: "torch")
     offered = {}
-    for answer in ("0", "1"):  # no AMD GPU, one
+    for answer in ("0", "1", "cuda"):  # no good GPU, an Intel Mac's AMD one, an NVIDIA one
         monkeypatch.setenv("SSZ_GPU", answer)
-        engine.radeon.cache_clear()
+        engine.gpu_kind.cache_clear()
         offered[answer] = {m["id"]: m for m in engine.models()}
     assert not any(offered["0"][m]["available"] for m in gpu_models)
     assert all(offered["1"][m]["available"] and offered["1"][m]["slow"] for m in gpu_models)
+    assert all(offered["cuda"][m]["available"] and not offered["cuda"][m]["slow"] for m in gpu_models)
+    monkeypatch.setenv("SSZ_GPU", "1")
+    engine.gpu_kind.cache_clear()
     assert offered["1"]["notes"]["available"] == offered["0"]["notes"]["available"]  # tabs need no GPU
     engine.GPU_DIR.mkdir(parents=True, exist_ok=True)
     (engine.GPU_DIR / "bs-roformer-sw.unusable").touch()  # High quality failed on this GPU once
     now = {m["id"]: m["available"] for m in engine.models()}
     assert not now["bs-roformer-sw"] and now["lead-rhythm"] and now["drumsep"]
     (engine.GPU_DIR / "bs-roformer-sw.unusable").unlink()
-    engine.radeon.cache_clear()
+    engine.gpu_kind.cache_clear()
 
 
 def test_a_model_that_fails_or_crashes_on_the_gpu_is_not_offered_again(monkeypatch):

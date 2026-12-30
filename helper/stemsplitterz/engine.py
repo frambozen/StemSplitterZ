@@ -1,11 +1,13 @@
 """Runs the splitting model.
 
-htdemucs_6s: MLX on Apple silicon, PyTorch on Intel Macs (on an AMD GPU where there is one). The default.
-bs-roformer-sw: BS-RoFormer SW on MLX on Apple silicon, or in PyTorch on an Intel Mac's AMD GPU. Clearer stems,
+htdemucs_6s: MLX on Apple silicon, PyTorch elsewhere (on a GPU where there is one good enough). The default.
+bs-roformer-sw: BS-RoFormer SW on MLX on Apple silicon, or in PyTorch on a good enough GPU: an Intel Mac's AMD
+Radeon (Metal) or an NVIDIA card with 4 GB or more (CUDA, on Windows). Clearer stems,
 slower, and 699 MB fetched the first time it is chosen. Its weights' licence is unknown.
 """
 import contextlib
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import logging
@@ -49,46 +51,73 @@ def default_engine() -> str:
     return "mlx" if sys.platform == "darwin" and platform.machine() == "arm64" else "torch"
 
 
-# What each model did on this Mac's AMD GPU: NAME.works after a whole run there; NAME.trying during its first
+# What each model did on this computer's GPU: NAME.works after a whole run there; NAME.trying during its first
 # runs, left behind if the helper stopped in one; NAME.unusable after a failure there, or after it stopped in its
-# first runs twice (once may be the app quitting), and then the model is not offered on this Mac again.
+# first runs twice (once may be the app quitting), and then the model is not offered on this computer again.
 GPU_DIR = paths.MODELS / "gpu"
 _trying = set()  # first runs going on in this helper
 
 
+CUDA_MEMORY = 4000  # MB an NVIDIA card needs: High quality takes about 2.8 GB at its peak
+GPU_NAMES = {"mps": "AMD GPU", "cuda": "NVIDIA GPU"}
+
+
 @lru_cache(maxsize=None)
-def radeon() -> bool:
-    """An Intel Mac with an AMD Radeon, the GPU PyTorch's Metal backend supports on Intel Macs (Intel's own
-    graphics may run Metal, but slowly and unsupported). SSZ_GPU=0 says no, SSZ_GPU=1 yes (for tests)."""
+def gpu_kind():
+    """The GPU PyTorch could use here, found without loading PyTorch: "mps" for an Intel Mac's AMD Radeon (what
+    PyTorch's Metal backend supports on Intel Macs; Intel's own graphics run Metal slowly, unsupported), "cuda"
+    for an NVIDIA card with CUDA_MEMORY or more (nvidia-smi comes with its driver) and a PyTorch built with CUDA,
+    or None: the processor.
+    SSZ_GPU=0, 1 (or mps) or cuda says so instead, for tests."""
     forced = os.environ.get("SSZ_GPU")
-    if forced in ("0", "1"):
-        return forced == "1"
-    if default_engine() != "torch" or sys.platform != "darwin":
-        return False
+    if forced:
+        return {"0": None, "1": "mps"}.get(forced, forced)
+    if default_engine() != "torch":
+        return None
     try:
-        found = subprocess.run(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"],
+        if sys.platform == "darwin":
+            found = subprocess.run(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"],
+                                   capture_output=True, text=True, timeout=20).stdout
+            gpus = json.loads(found).get("SPDisplaysDataType", [])
+            return "mps" if any("radeon" in g.get("sppci_model", "").lower()
+                                or "amd" in g.get("spdisplays_vendor", "").lower() for g in gpus) else None
+        if "+cu" not in importlib.metadata.version("torch"):  # PyTorch built without CUDA ("2.5.1+cu124" has it)
+            return None
+        found = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
                                capture_output=True, text=True, timeout=20).stdout
-        gpus = json.loads(found).get("SPDisplaysDataType", [])
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return False
-    return any("radeon" in g.get("sppci_model", "").lower() or "amd" in g.get("spdisplays_vendor", "").lower()
-               for g in gpus)
+        return "cuda" if any(float(line) >= CUDA_MEMORY for line in found.split() if line.strip()) else None
+    except (OSError, subprocess.SubprocessError, ValueError, importlib.metadata.PackageNotFoundError):
+        return None  # no NVIDIA driver, say
 
 
 @lru_cache(maxsize=None)
 def gpu():
-    """PyTorch's Metal device on an Intel Mac's AMD GPU, if one is there and works; None: the processor."""
-    if not radeon():
+    """PyTorch's device for this GPU, if there is one and PyTorch can use it; None: the processor."""
+    kind = gpu_kind()
+    if kind is None:
         return None
     import torch
     try:
-        if not torch.backends.mps.is_available():
+        usable = torch.backends.mps.is_available() if kind == "mps" else torch.cuda.is_available()
+        if not usable:  # on Windows, PyTorch built without CUDA, or a driver too old for it
             return None
-        (torch.ones(4, device="mps") * 2).cpu()
+        (torch.ones(4, device=kind) * 2).cpu()
     except Exception as problem:  # there, but not working
         log.warning("The GPU does not work, the processor instead: %s", problem)
         return None
-    return torch.device("mps")
+    return torch.device(kind)
+
+
+def free_gpu():
+    """What the GPU kept from the last piece, given back for the next one (Metal and CUDA keep it otherwise)."""
+    torch = sys.modules.get("torch")
+    try:
+        if torch is not None and torch.backends.mps.is_available():
+            torch.mps.empty_cache()
+        if torch is not None and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # a GPU in trouble; never in the way of the reason a run failed
+        pass
 
 
 def _attempts(trying) -> int:
@@ -106,7 +135,7 @@ def _unusable(name, why):
 
 
 def gpu_usable(name) -> bool:
-    """Model `name` has not failed on this Mac's GPU."""
+    """Model `name` has not failed on this computer's GPU."""
     if (GPU_DIR / f"{name}.unusable").exists():
         return False
     trying = GPU_DIR / f"{name}.trying"
@@ -117,14 +146,14 @@ def gpu_usable(name) -> bool:
 
 
 def on_gpu(name) -> bool:
-    """Model `name` can run on this Intel Mac's AMD GPU: there is one, and the model never failed on it."""
-    return default_engine() == "torch" and radeon() and gpu_usable(name)
+    """Model `name` can run on this computer's GPU: there is one good enough, and the model never failed on it."""
+    return default_engine() == "torch" and gpu_kind() is not None and gpu_usable(name)
 
 
 @contextlib.contextmanager
 def trial(name, label):
     """Runs model `name` on the GPU. If it fails there (out of memory, an operation this GPU cannot do), it is
-    not offered on this Mac again, and StemError("gpu") says so; a crash in its first runs is found next time."""
+    not offered on this computer again, and StemError("gpu") says so; a crash in its first runs is found next time."""
     from .audio import StemError
     trying = GPU_DIR / f"{name}.trying"
     first = not (GPU_DIR / f"{name}.works").exists()
@@ -143,12 +172,7 @@ def trial(name, label):
         if first:
             (GPU_DIR / f"{name}.works").touch()
     finally:
-        torch = sys.modules.get("torch")
-        try:
-            if torch is not None and torch.backends.mps.is_available():
-                torch.mps.empty_cache()  # Metal keeps what it used otherwise, and the next run needs it
-        except Exception:  # a GPU in trouble; never in the way of the reason above
-            pass
+        free_gpu()
         if first:
             trying.unlink(missing_ok=True)
             _trying.discard(name)
@@ -200,7 +224,7 @@ class TorchEngine:
 
     @property
     def label(self):
-        return "PyTorch (CPU)" if self.device == "cpu" else "PyTorch (AMD GPU)"
+        return "PyTorch (CPU)" if self.device == "cpu" else f"PyTorch ({GPU_NAMES[self.device.type]})"
 
     def run(self, mix: np.ndarray, step, level=None) -> dict:
         if self.device != "cpu":
@@ -393,13 +417,13 @@ class RoformerEngine:
 
 
 class TorchRoformerEngine:
-    """BS-RoFormer SW in PyTorch, on an Intel Mac's AMD GPU (on its processor it would take 20 minutes a song)."""
-    label = "BS-RoFormer SW, PyTorch (AMD GPU)"
+    """BS-RoFormer SW in PyTorch, on a GPU (on a processor it would take 20 minutes a song)."""
 
     def __init__(self, fetching=None):
         fetch_sw(fetching)
         from . import roformer
         self.device = gpu()
+        self.label = f"BS-RoFormer SW, PyTorch ({GPU_NAMES[self.device.type]})"
         config = json.loads((SW_DIR / "config.json").read_text())
         model = roformer.BSRoformer(config["model"])
         model.load_state_dict(roformer.read_safetensors(SW_DIR / "model.safetensors"), strict=True)
@@ -413,7 +437,7 @@ class TorchRoformerEngine:
         def forward(pieces):
             with torch.no_grad():
                 out = self.model(torch.from_numpy(pieces)).numpy()
-            torch.mps.empty_cache()
+            free_gpu()
             return out
 
         with trial("bs-roformer-sw", "High quality"):
@@ -430,14 +454,14 @@ def on_mlx() -> bool:
 
 
 def high_quality() -> bool:
-    """BS-RoFormer SW runs here: MLX on Apple silicon, or an AMD GPU on an Intel Mac that has not run out."""
+    """BS-RoFormer SW runs here: MLX on Apple silicon, or a good enough GPU it has not failed on."""
     return on_mlx() or on_gpu("bs-roformer-sw")
 
 
 def models() -> list:
     """What this Mac can split with, and whether it is on disk yet."""
     kind = default_engine()
-    slow = kind == "torch"  # on an Intel Mac's GPU
+    slow = kind == "torch" and gpu_kind() != "cuda"  # an Intel Mac's GPU is; an NVIDIA card with 4 GB is not
     from . import drums, guitar, tabs
     return [{"id": "htdemucs_6s", "available": True, "ready": True},
             {"id": "bs-roformer-sw", "available": high_quality(), "ready": kind == "fake" or sw_ready(), "slow": slow},
@@ -476,7 +500,7 @@ def load(model=MODEL, fetching=None):
             return RoformerEngine(fetching)
         if gpu() is None or not high_quality():
             from .audio import StemError
-            raise StemError("model", "BS-RoFormer SW needs Apple silicon or an AMD GPU")
+            raise StemError("model", "BS-RoFormer SW needs Apple silicon or a good enough GPU")
         return TorchRoformerEngine(fetching)
     engine = {"mlx": MLXEngine, "torch": TorchEngine}[kind]()
     paths.READY.touch()

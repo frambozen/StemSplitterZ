@@ -19,6 +19,8 @@ onnxruntime==1.23.2; sys_platform == "darwin" and platform_machine == "x86_64"
 demucs==4.0.1; sys_platform == "darwin" and platform_machine == "x86_64"
 torch==2.2.2; sys_platform == "darwin" and platform_machine == "x86_64"
 torchaudio==2.2.2; sys_platform == "darwin" and platform_machine == "x86_64"
-# Windows: PyTorch on the CPU (or an NVIDIA GPU, with a CUDA build of torch), the same model as Intel Macs.
+# Windows: PyTorch, as demucs asks for it: the processor-only build, which the tests use. On an NVIDIA card with
+# 4 GB or more, High quality, the kick and the lead need PyTorch's CUDA build (about 2.5 GB, from
+# https://download.pytorch.org/whl/cu124); the Windows installer is to bring that one, and engine.py looks for it.
 demucs==4.1.0; sys_platform == "win32"
 onnxruntime==1.32.0; sys_platform == "win32"

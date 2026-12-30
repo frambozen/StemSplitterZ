@@ -1,4 +1,4 @@
-"""MDX23C (TFC-TDF v3) in PyTorch, for Intel Macs with an AMD GPU: DrumSep, which splits the kick off the drums,
+"""MDX23C (TFC-TDF v3) in PyTorch, for a good enough GPU (an Intel Mac's AMD Radeon, an NVIDIA card): DrumSep, which splits the kick off the drums,
 where MLX (Apple silicon) is not there.
 
 ZFTurbo's design, so DrumSep's checkpoint loads as it is (its names included); it splits as the MLX one does
