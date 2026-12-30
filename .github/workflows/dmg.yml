@@ -1,7 +1,8 @@
 name: DMG
 # The app with its own Python and splitting engine inside, as a DMG anyone can open: one for Apple silicon, one
 # for Intel Macs, each built on a Mac with that chip and checked by splitting a song with the engine inside it.
-# Each run keeps the DMGs as downloads on the run's page. A tag like v1.0.0 also puts both on that tag's release:
+# The Windows installer is built, installed and checked alongside, by the Windows workflow (windows.yml).
+# Each run keeps them as downloads on the run's page. A tag like v1.0.0 also puts all three on that tag's release:
 # the one there is already (a draft included), or a new draft with the notes in packaging/release-notes.md.
 # Make releases by pushing a tag, not with GitHub's New release page.
 on:
@@ -41,9 +42,14 @@ jobs:
           compression-level: 0   # already compressed
           include-hidden-files: true   # .build: left out otherwise, and the release finds no DMG (v1.1.0's first try)
 
+  windows:
+    # The Windows installer, built, installed and checked by the Windows workflow.
+    uses: ./.github/workflows/windows.yml
+
   release:
-    # Once, after both DMGs are built and checked: two jobs creating the release at once could make two drafts.
-    needs: dmg
+    # Once, after both DMGs and the Windows installer are built and checked: two jobs creating the release at
+    # once could make two drafts.
+    needs: [dmg, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -58,8 +64,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="$GITHUB_REF_NAME"
-          DMGS=(dmgs/StemSplitterZ-*.dmg)
-          [ "${#DMGS[@]}" -eq 2 ] || { echo "Expected 2 DMGs, got: ${DMGS[*]}"; exit 1; }
+          DMGS=(dmgs/StemSplitterZ-*.dmg dmgs/StemSplitterZ_*-setup.exe)   # two DMGs and the Windows installer
+          [ "${#DMGS[@]}" -eq 3 ] || { echo "Expected 2 DMGs and an installer, got: ${DMGS[*]}"; exit 1; }
           # A release for this tag already, a draft included? "gh release view TAG" does not see drafts, and a
           # second draft would get the DMGs while the first one is published without them (as v1.0.0 was).
           FOUND="$(gh release list --limit 100 --json tagName --jq ".[] | select(.tagName == \"$TAG\") | .tagName" | head -1)"
@@ -71,7 +77,7 @@ jobs:
             [ -f packaging/release-notes.md ] && NOTES=(--notes-file packaging/release-notes.md)
             gh release create "$TAG" "${DMGS[@]}" --draft --title "StemSplitterZ ${TAG#v}" "${NOTES[@]}"
           fi
-          # Both DMGs are on the release, or this step fails.
+          # All three are on the release, or this step fails.
           for DMG in "${DMGS[@]}"; do
             gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx "$(basename "$DMG")"
             echo "$(basename "$DMG") is on the $TAG release"

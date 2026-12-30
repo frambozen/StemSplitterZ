@@ -5,7 +5,8 @@ name: Windows
 # installer, which brings its own Python and the helper; it is installed as anyone would install it, and the
 # installed app is checked: it starts the helper, splits a song and opens it in the engine. The installer is kept
 # on the run's page.
-on: [push, pull_request, workflow_dispatch]
+# The release workflow (dmg.yml) runs it too for a v* tag, and puts the installer on the release with the DMGs.
+on: [push, pull_request, workflow_dispatch, workflow_call]
 jobs:
   helper:
     runs-on: windows-latest
@@ -57,7 +58,12 @@ jobs:
         shell: bash
         run: |
           npm ci --no-audit --no-fund
-          npx tauri build
+          # For a tag like v1.2.0, the installer is that version, whatever tauri.conf.json says.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            npx tauri build --config "{\"version\": \"${GITHUB_REF_NAME#v}\"}"
+          else
+            npx tauri build
+          fi
           ls -la src-tauri/target/release/bundle/nsis/
       - name: Installed as anyone would, the app splits a song and plays it
         shell: bash

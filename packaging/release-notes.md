@@ -43,6 +43,15 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
 3. The first split downloads the standard model (about 105 MB), and the first song from a URL downloads
    ffmpeg (about 40 MB), each only once.
 
+## Install (Windows)
+
+1. Download **StemSplitterZ_…_x64-setup.exe** below (Windows 10 or 11, 64-bit) and open it. Windows may say
+   "Windows protected your PC", because the installer isn't signed with a paid certificate: click **More info**,
+   then **Run anyway**. It asks for permission to install into Program Files.
+2. The first split downloads the standard model (about 105 MB). On a PC with an NVIDIA graphics card (4 GB or more),
+   the start screen offers GPU support (about 2.6 GB, once), for much faster splits, High quality, the kick and the
+   lead guitar.
+
 ## What's in StemSplitterZ
 
 - **Stems** from a file or a YouTube URL, playing while the rest is still splitting; a standard model
