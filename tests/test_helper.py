@@ -1044,6 +1044,32 @@ def test_beats_per_bar():
     assert beats._meter(beats._meter_scores(noise)) == 4
 
 
+def triplet_ballad(bpm=68, seconds=60):
+    """A slow 12/8 ballad: piano triplets, louder on each beat, and a bass note every other beat. Found on
+    its own, the beats come two triplets apart (102 a minute), against the music."""
+    n = int(seconds * RATE)
+    piano, bass = np.zeros(n), np.zeros(n)
+    t = np.arange(int(0.25 * RATE)) / RATE
+    chords = [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]]
+    for i, at in enumerate(np.arange(0.5, seconds - 1, 60 / bpm / 3)):
+        k, notes = int(at * RATE), chords[i // 12 % 4]
+        f = 440 * 2 ** ((notes[i % 3] - 69) / 12)
+        piano[k:k + len(t)] += (0.4 if i % 3 == 0 else 0.3) * np.sin(2 * np.pi * f * t) * np.exp(-t * 12)
+        if i % 6 == 0:
+            fb = 440 * 2 ** ((notes[0] - 93) / 12)
+            bass[k:k + len(t)] += 0.4 * np.sin(2 * np.pi * fb * t) * np.exp(-t * 6)
+    return {"drums": np.zeros(n), "bass": bass, "other": piano, "vocals": np.zeros(n)}
+
+
+def test_a_tapped_triplet_beat():
+    # Tapped along to the ballad's own beat, 2/3 of the one found: its beats, four to the bar (12/8).
+    found = beats.detect(triplet_ballad(), 68)
+    truth = np.arange(0.5, 59, 60 / 68)
+    on = np.abs(np.array(found["beats"])[:, None] - truth[None]).min(1)
+    assert abs(60 / np.median(np.diff(found["beats"])) - 68) < 1 and np.median(on) < 0.01
+    assert found["per_bar"] == 4
+
+
 def test_half_or_double_the_tempo_of_one_section():
     # 16 bars of a march at 97, then 16 bars of a fast part found in half time (97 too, but a 15% jump away
     # from a slow intro at 75 before them).

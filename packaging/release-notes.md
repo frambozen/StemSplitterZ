@@ -9,6 +9,9 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
   bar of the song, and cues and the chord chart follow its bars. Fix the beat shows it next to the tempo
   (89 BPM · 3/4), and **Time signature** sets it by hand, kept when the beats are found again. A song in
   6/8 may come out as 3/4 (each half bar); choose 6/8 there. For a song split before, press **Detect again**.
+- **Tap tempo for slow triplet songs.** In a 12/8 ballad (Perfect, The End of the World) the beat may be
+  found two triplets apart, against the music. Tapping along to the slow beat (T) now finds it, four to the
+  bar; before, it went to a slower beat still.
 
 ## New in 1.1.0
 
