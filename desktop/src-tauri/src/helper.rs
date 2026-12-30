@@ -208,6 +208,12 @@ pub fn open_web(app: tauri::AppHandle, url: String, title: String) -> Result<(),
         .map_err(|e| e.to_string())
 }
 
+/// Why the helper did not start (no Python found, say), for the page to say so; None when it is running.
+#[tauri::command]
+pub fn helper_problem(helper: tauri::State<'_, Arc<Helper>>) -> Option<String> {
+    helper.problem.clone()
+}
+
 /// The page's way to the helper: `ask(method, params)`, waited for off the main thread.
 #[tauri::command]
 pub async fn ask(helper: tauri::State<'_, Arc<Helper>>, method: String, params: Option<Value>) -> Result<Value, String> {

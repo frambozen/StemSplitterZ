@@ -46,6 +46,8 @@ let clip = null, clipFile = null, previewingClip = false, loopBeforeClip = null,
 
 // ---- words, in English and Indonesian, as the Mac app has them
 const WORDS = {
+  "setup.title": ["Mesin pemisah belum siap", "The splitting engine isn't ready"],
+  "setup.what": ["Pasang StemSplitterZ lagi, lalu buka aplikasinya kembali.", "Install StemSplitterZ again, then open the app again."],
   "start.title": ["Pisahkan lagu menjadi stem-stemnya", "Split a song into its stems"],
   "start.choose": ["Pilih lagu atau seret ke sini", "Choose a song or drop it here"],
   "start.url": ["Atau tempel URL YouTube", "Or paste a YouTube URL"],
@@ -155,19 +157,21 @@ function message(code) {
   return said ? t(...said) : t("Ada yang gagal. Rinciannya di StemSplitterZ.log.", "Something failed. Details are in StemSplitterZ.log.");
 }
 
-let problemTimer;
+// A problem, said in the screen it happened on, as the Mac app's Warning; it goes with the next screen.
 function problem(text) {
-  $("problem").textContent = text;
-  $("problem").hidden = false;
-  clearTimeout(problemTimer);
-  problemTimer = setTimeout(() => ($("problem").hidden = true), 6000);
+  const where = $("mixer").hidden ? $("startWarning") : $("mixWarning");
+  where.textContent = text;
+  where.hidden = false;
 }
 
 const ask = (method, params = {}) => invoke("ask", { method, params });
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 function show(screen) {
-  for (const id of ["start", "splitting", "mixer"]) $(id).hidden = id !== screen;
+  if (screen !== (["setup", "start", "splitting", "mixer"].find((id) => !$(id).hidden))) {
+    $("startWarning").hidden = $("mixWarning").hidden = true;
+  }
+  for (const id of ["setup", "start", "splitting", "mixer"]) $(id).hidden = id !== screen;
   const mixing = screen === "mixer";
   $("brand").hidden = mixing;
   for (const id of ["play", "place", "sidebarOn", "saveMix", "showFolder"]) $(id).hidden = !mixing;
@@ -313,17 +317,20 @@ async function follow() {
   const mine = job.id;
   while (job?.id === mine && (job.state === "waiting" || job.state === "working")) {
     const stage = STAGES[job.stage] ? t(...STAGES[job.stage]) : job.stage;
-    $("stage").textContent = `${stage} ${Math.round(job.progress * 100)}%`;
+    // A percentage only where the stage has one; otherwise a bar that keeps moving, as on the Mac.
+    const counted = ["separating", "downloading", "fetching", "ffmpeg"].includes(job.stage);
+    $("stage").textContent = counted ? `${stage} ${Math.round(job.progress * 100)}%` : stage;
+    $("meter").classList.toggle("moving", !counted);
     $("progress").style.width = $("splitprogress").style.width = `${job.progress * 100}%`;
     if (job.preview?.ready.includes(true)) await listen(job.preview);
     await new Promise((r) => setTimeout(r, 400));
     if (job?.id !== mine) return; // gone home, or another split
-    try { job = await ask("job", { id: mine }); } catch (code) { problem(message(code)); return home(); }
+    try { job = await ask("job", { id: mine }); } catch (code) { home(); return problem(message(code)); }
   }
   if (job?.id !== mine) return;
   if (job.state === "done") return preview ? finish(job.song) : openSong(job.song);
-  if (job.state === "failed") problem(message(job.error));
   home();
+  if (job.state === "failed") problem(message(job.error));
 }
 
 async function listen(part) {
@@ -434,8 +441,8 @@ async function openSong(name) {
     watchLead(name);
     loadTabs(name);
   } catch (code) {
-    problem(message(code));
     home();
+    problem(message(code));
   }
 }
 
@@ -2595,10 +2602,38 @@ document.addEventListener("keydown", (e) => {
 new ResizeObserver(() => song && redraw()).observe($("board"));
 new ResizeObserver(() => !$("start").hidden && ink()).observe($("ink"));
 
+// ---- the menus: Open Song… and the language, as on the Mac
+async function setLanguage(chosen) {
+  lang = chosen;
+  ask("save_settings", { change: { lang } }).catch(() => {});
+  invoke("menu_language", { lang }).catch(() => {});
+  translate();
+  if (song && !$("mixer").hidden) enterMixer();
+  else if (!$("start").hidden) home();
+}
+
+window.__TAURI__.event.listen("menu", ({ payload }) => {
+  if (payload === "open" && !$("start").hidden) choose();
+  else if (payload === "open" && song && !preview) { home().then(choose); }
+  else if (payload === "lang-id") setLanguage("id");
+  else if (payload === "lang-en") setLanguage("en");
+});
+
 (async () => {
+  // The splitting engine did not start: say why, instead of an app that does nothing.
+  const why = await invoke("helper_problem").catch(() => null);
+  if (why) {
+    lang = navigator.language.startsWith("id") ? "id" : "en";
+    translate();
+    $("setupWhy").textContent = why;
+    $("setupLog").textContent = t("Rinciannya ada di StemSplitterZ.log, di folder data aplikasi.", "Details are in StemSplitterZ.log, in the app's data folder.");
+    show("setup");
+    return;
+  }
   try {
     hello = await ask("hello");
     lang = hello.settings.lang ?? (navigator.language.startsWith("id") ? "id" : "en");
+    invoke("menu_language", { lang }).catch(() => {});
     routes = hello.settings.routes ?? {};
     deviceChoice = hello.settings.device ?? "";
   } catch (code) {

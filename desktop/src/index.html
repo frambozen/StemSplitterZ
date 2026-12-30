@@ -23,10 +23,21 @@
     <button id="sidebarOn" class="quiet" hidden></button>
   </header>
 
+  <!-- When the splitting engine cannot start -->
+  <main id="setup" class="screen page" hidden>
+    <div class="column narrow">
+      <h1 class="large" data-t="setup.title"></h1>
+      <p id="setupWhy"></p>
+      <p data-t="setup.what"></p>
+      <p id="setupLog" class="small muted"></p>
+    </div>
+  </main>
+
   <!-- Start: a song file, a URL, or a song split before -->
   <main id="start" class="screen page">
     <div class="column">
       <h1 class="large" data-t="start.title"></h1>
+      <p id="startWarning" class="warning" hidden></p>
       <button id="choose" class="drop">
         <canvas id="ink" aria-hidden="true"></canvas>
         <span class="caption"><strong data-t="start.choose"></strong><span id="limits" class="muted"></span></span>
@@ -67,7 +78,7 @@
     <section class="target">
       <h1 id="splitname"></h1>
       <p id="stage" class="muted"></p>
-      <div class="meter"><div id="progress"></div></div>
+      <div id="meter" class="meter"><div id="progress"></div></div>
       <button id="cancel" data-t="split.cancel"></button>
     </section>
   </main>
@@ -85,6 +96,7 @@
       </div>
       <div id="splitmeter" class="meter" hidden><div id="splitprogress"></div></div>
       <p id="note" class="note muted" hidden></p>
+      <p id="mixWarning" class="warning" hidden></p>
       <p id="lost" class="warning" hidden></p>
 
       <section id="board" class="board">
@@ -266,7 +278,6 @@
     </aside>
   </div>
 
-  <div id="problem" class="problem" hidden></div>
   <script src="main.js"></script>
 </body>
 </html>

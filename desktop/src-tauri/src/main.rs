@@ -7,6 +7,43 @@ mod engine;
 mod helper;
 
 use std::sync::Arc;
+use tauri::menu::{Menu, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
+use tauri::{AppHandle, Emitter, Runtime};
+
+/// The menus, in the app's language: File (Open Song…), and Language; on a Mac also its app and Edit menus,
+/// without which copy and paste in a text field would have no keys.
+fn menu<R: Runtime>(app: &AppHandle<R>, lang: &str) -> tauri::Result<Menu<R>> {
+    let id = lang == "id";
+    let open = MenuItemBuilder::with_id("open", if id { "Buka lagu…" } else { "Open Song…" })
+        .accelerator("CmdOrCtrl+O")
+        .build(app)?;
+    let file = SubmenuBuilder::new(app, if id { "Berkas" } else { "File" })
+        .item(&open)
+        .separator()
+        .item(&PredefinedMenuItem::quit(app, Some(if id { "Keluar" } else { "Exit" }))?)
+        .build()?;
+    let language = SubmenuBuilder::new(app, if id { "Bahasa" } else { "Language" })
+        .item(&MenuItemBuilder::with_id("lang-id", "Bahasa Indonesia").build(app)?)
+        .item(&MenuItemBuilder::with_id("lang-en", "English").build(app)?)
+        .build()?;
+    let mut all: Vec<Submenu<R>> = Vec::new();
+    if cfg!(target_os = "macos") {
+        all.push(SubmenuBuilder::new(app, "StemSplitterZ").quit().build()?);
+    }
+    all.push(file);
+    if cfg!(target_os = "macos") {
+        all.push(SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?);
+    }
+    all.push(language);
+    let refs: Vec<&dyn tauri::menu::IsMenuItem<R>> = all.iter().map(|m| m as &dyn tauri::menu::IsMenuItem<R>).collect();
+    Menu::with_items(app, &refs)
+}
+
+/// The menus again, in the language the page has switched to.
+#[tauri::command]
+fn menu_language(app: AppHandle, lang: String) -> Result<(), String> {
+    app.set_menu(menu(&app, &lang).map_err(|e| e.to_string())?).map(|_| ()).map_err(|e| e.to_string())
+}
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -27,10 +64,20 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            app.set_menu(menu(app.handle(), "en")?)?;
+            // A menu choice goes to the page, which does what the Mac app's menu does.
+            app.on_menu_event(|app, event| {
+                let _ = app.emit("menu", event.id().0.as_str());
+            });
+            Ok(())
+        })
         .manage(Arc::new(helper::Helper::start()))
         .manage(engine::Player::new())
         .invoke_handler(tauri::generate_handler![
             helper::ask,
+            helper::helper_problem,
+            menu_language,
             helper::save_take,
             helper::voice_bytes,
             helper::show_folder,

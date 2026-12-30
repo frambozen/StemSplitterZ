@@ -121,7 +121,14 @@ body.dropping .drop { outline: 3px solid var(--accent); outline-offset: -3px; }
 .levelrow .level { flex: 1; min-width: 0; }
 .route { width: 88px; min-height: 24px; padding: 1px 6px; font-size: 12px; }
 .route.lost { outline: 2px solid #d13438; }
-.warning { margin: 0; padding: 8px 12px; border-radius: 4px; background: color-mix(in srgb, #f7630c 16%, transparent); }
+/* A warning in the screen itself, as the Mac app's: a red tint and a triangle. */
+.warning { margin: 0; padding: 10px; background: color-mix(in srgb, #e81123 14%, transparent); }
+.warning::before { content: "⚠ "; }
+.column.narrow { max-width: 640px; margin: 0; }
+/* A stage with no percentage: a bar that keeps moving. */
+.meter.moving div { width: 30% !important; animation: moving 1.4s ease-in-out infinite; }
+@keyframes moving { from { margin-left: -30%; } to { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .meter.moving div { animation: none; width: 100% !important; opacity: .4; } }
 .content { flex: 1; min-width: 0; position: relative; cursor: default; }
 .content canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .content .waiting { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); }
@@ -248,8 +255,6 @@ body.dropping .drop { outline: 3px solid var(--accent); outline-offset: -3px; }
 .chart button.none::after { opacity: 0; }
 .change select { padding: 3px 8px; }
 
-.problem { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: min(560px, 90vw);
-           background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 6px; }
 
 @media (max-width: 900px) {
   :root { --controls: 220px; }
