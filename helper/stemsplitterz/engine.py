@@ -178,6 +178,21 @@ def trial(name, label):
             _trying.discard(name)
 
 
+def physical_memory() -> int:
+    """Bytes of memory this computer has (os.sysconf has no answer on Windows: GlobalMemoryStatusEx there)."""
+    if sys.platform == "win32":
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + \
+                       [(name, ctypes.c_ulonglong) for name in ("physical", "free", "page_file", "free_page_file",
+                                                                "virtual", "free_virtual", "free_extended")]
+        status = Status(length=ctypes.sizeof(Status))
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+        return status.physical
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+
+
 class MLXEngine:
     label = "MLX (Apple GPU)"
 
@@ -187,8 +202,7 @@ class MLXEngine:
 
         # MLX otherwise keeps gigabytes of freed buffers for reuse.
         mx.set_cache_limit(1 << 30)
-        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        self.batch = 2 if memory > 12 << 30 else 1
+        self.batch = 2 if physical_memory() > 12 << 30 else 1
         self.model = Separator(MODEL).model
         self.sources = list(self.model.sources)
 

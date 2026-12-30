@@ -1408,3 +1408,8 @@ def test_pytorch_kick_and_lead_models_split_a_stereo_piece():
         assert kick(audio).shape == (1, 2, 2, 16256)
     # Every frequency is in at least one mel band, so no part of the sound is left without a mask.
     assert (lead.shared > 0).all() and lead.shared.shape == (257 * 2,)
+
+
+def test_physical_memory_is_known_on_every_system():
+    from stemsplitterz import engine
+    assert 1 << 30 < engine.physical_memory() < 1 << 44  # between 1 GB and 16 TB

@@ -47,8 +47,8 @@ class Practice:
     def _workers(self, frames, speed):
         """As many as the processor and memory allow, at most one per stem."""
         need = frames * 8 * (1 + 100 / speed) * 1.4
-        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        return max(1, min(len(STEMS), (os.cpu_count() or 2) - 1, int(memory * 0.35 / need)))
+        from .engine import physical_memory
+        return max(1, min(len(STEMS), (os.cpu_count() or 2) - 1, int(physical_memory() * 0.35 / need)))
 
     def _where(self, folder: Path, speed: int, key: int) -> Path:
         # Splitting off the kick or the lead rewrites the drums or the guitar: renders of before must not be reused.
