@@ -98,7 +98,7 @@ const WORDS = {
   "fix.undo": ["Urungkan", "Undo"],
   "fix.one": ["Ini ketukan 1", "This is beat 1"],
   "fix.tap": ["Ketuk tempo", "Tap tempo"],
-  "fix.perBar": ["Ketukan per bar", "Beats per bar"],
+  "fix.perBar": ["Birama", "Time signature"],
   "guitar": ["Gitar melodi dan ritem", "Guitar lead and rhythm"],
   "guitar.merge": ["Gabungkan menjadi satu gitar", "Merge into one guitar"],
   "guitar.again": ["Kurang bersih? Pisahkan lagi:", "Not clean enough? Split again:"],
@@ -1348,8 +1348,12 @@ async function hearVoice(k) {
 function fixBeatView() {
   if (!line) return;
   const own = Math.round(line.bpm ?? 0);
-  $("beatTempo").textContent = !line.bpm ? "" : practice.speed === 100 ? `${own} BPM`
-    : `${Math.round((line.bpm * practice.speed) / 100)} BPM (${own} × ${practice.speed}%)`;
+  // Six beats a bar are eighths (6/8); the others quarters.
+  const meter = ` · ${line.per_bar ?? 4}/${line.per_bar === 6 ? 8 : 4}`;
+  $("beatTempo").textContent = !line.bpm ? "" : (practice.speed === 100 ? `${own} BPM`
+    : `${Math.round((line.bpm * practice.speed) / 100)} BPM (${own} × ${practice.speed}%)`) + meter;
+  $("perBar").title = t("Ketukan per bar. Ditemukan sendiri; pilihan di sini tetap dipakai saat Deteksi ulang.",
+                        "Beats per bar. Found on its own; a choice made here is kept by Detect again.");
   const none = !line.beats?.length;
   $("unsure").hidden = line.sure && !none;
   $("half").disabled = (line.bpm ?? 0) < 50;
