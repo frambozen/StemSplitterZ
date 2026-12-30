@@ -44,7 +44,8 @@ jobs:
           curl -fsSL "$URL/SHA256SUMS" | grep " $FILE\$" | (cd "$RUNNER_TEMP" && sha256sum -c -)
           R=windows/src-tauri/runtime
           mkdir -p "$R/helper/stemsplitterz"
-          tar -xzf "$RUNNER_TEMP/$FILE" -C "$R"   # unpacks as python/
+          # --force-local: GNU tar would take the D: in the runner's own paths for another computer's name.
+          tar --force-local -xzf "$RUNNER_TEMP/$FILE" -C "$R"   # unpacks as python/
           "$R/python/python.exe" -m pip install --quiet --no-cache-dir --disable-pip-version-check -r helper/requirements.txt
           cp helper/stemsplitterz/*.py "$R/helper/stemsplitterz/"
           "$R/python/python.exe" -m compileall -q "$R/python/Lib" "$R/helper" || true   # Program Files is read-only
