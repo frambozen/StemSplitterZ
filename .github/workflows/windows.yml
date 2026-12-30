@@ -6,6 +6,8 @@ jobs:
   helper:
     runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      PYTHONUTF8: "1"   # as the app starts the helper: text files in UTF-8, not Windows' own code page
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -13,7 +15,16 @@ jobs:
       - name: The helper's packages
         run: python -m pip install --disable-pip-version-check -r helper/requirements.txt pytest
       - name: Helper tests
-        run: python -m pytest -q tests/test_helper.py tests/test_contract.py tests/test_engine.py
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pytest -q -rfE --tb=short tests/test_helper.py tests/test_contract.py tests/test_engine.py 2>&1 \
+            | tee pytest.txt || {
+            # The first failures, each with its reason, as annotations too (GitHub shows 10): they can be read
+            # without signing in to see the log.
+            grep -E "^(FAILED|ERROR) " pytest.txt | head -10 | sed 's/^/::error::/'
+            exit 1
+          }
       - name: Separate with the real model
         working-directory: helper
         run: python -m stemsplitterz selftest

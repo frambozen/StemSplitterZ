@@ -7,7 +7,7 @@ from test_helper import app, drum_loop  # noqa: F401  (a fixture)
 
 from stemsplitterz.helper import METHODS, Helper
 
-SWIFT = {p.name: p.read_text() for p in (Path(__file__).parent.parent / "Sources" / "StemSplitterZ").glob("*.swift")}
+SWIFT = {p.name: p.read_text(encoding="utf-8") for p in (Path(__file__).parent.parent / "Sources" / "StemSplitterZ").glob("*.swift")}
 MODELS = SWIFT["Models.swift"]
 
 
