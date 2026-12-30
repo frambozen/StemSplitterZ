@@ -17,7 +17,9 @@ pub fn run(file: Option<String>) -> Result<(), String> {
 
     let name = match file {
         Some(path) => {
-            let mut job = helper.request("split", json!({"path": path}))?;
+            // In full: the helper runs in its own folder, where a name alone would point elsewhere.
+            let path = std::path::absolute(&path).map_err(|e| e.to_string())?;
+            let mut job = helper.request("split", json!({"path": path.to_string_lossy()}))?;
             while matches!(job["state"].as_str(), Some("waiting" | "working")) {
                 std::thread::sleep(Duration::from_millis(500));
                 job = helper.request("job", json!({"id": job["id"]}))?;
