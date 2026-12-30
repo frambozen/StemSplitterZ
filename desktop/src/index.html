@@ -110,6 +110,14 @@
         <div id="playhead" class="playhead"></div>
       </section>
 
+      <section id="chords" class="chords">
+        <div class="hands">
+          <div class="hand"><span class="muted" data-t="chords.now"></span><strong id="nowName"></strong><canvas id="nowShape" width="104" height="98"></canvas></div>
+          <div class="hand next"><span class="muted" data-t="chords.next"></span><strong id="nextName"></strong><canvas id="nextShape" width="104" height="98"></canvas></div>
+        </div>
+        <div id="chart" class="chart"></div>
+      </section>
+
       <p class="small muted shortcuts" data-t="shortcuts"></p>
     </main>
 
@@ -125,6 +133,15 @@
         <label class="check"><input id="gridOn" type="checkbox" checked> <span data-t="view.grid"></span></label>
       </section>
       <hr>
+      <section id="practice">
+        <h2 data-t="practice"></h2>
+        <div class="stepper"><span data-t="practice.speed"></span><span class="grow"></span>
+          <button id="slower" aria-label="−">−</button><span id="speedText" class="digits value"></span><button id="faster" aria-label="+">+</button></div>
+        <div class="stepper"><span data-t="practice.key"></span><span class="grow"></span>
+          <button id="lower" aria-label="−">−</button><span id="keyText" class="digits value wide"></span><button id="higher" aria-label="+">+</button></div>
+        <button id="normal" class="side" data-t="practice.normal" hidden></button>
+      </section>
+      <hr>
       <section>
         <h2><span data-t="key"></span><span id="keyName" class="muted"></span></h2>
         <dl id="scale" class="scale"></dl>
@@ -134,6 +151,18 @@
           <select id="keyRoot"></select>
           <select id="keyMode"><option value="major"></option><option value="minor">minor</option></select>
         </div>
+      </section>
+      <hr>
+      <section id="fixChord">
+        <h2 data-t="fix.chords"></h2>
+        <p class="small muted" data-t="fix.here"></p>
+        <div class="change">
+          <select id="chordRoot"></select>
+          <select id="chordKind"></select>
+        </div>
+        <button id="newChord" class="side" data-t="fix.new"></button>
+        <button id="removeChord" class="side" data-t="fix.remove"></button>
+        <button id="detectChords" class="side" data-t="fix.detect"></button>
       </section>
     </aside>
   </div>

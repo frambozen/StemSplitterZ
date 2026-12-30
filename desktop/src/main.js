@@ -24,6 +24,11 @@ const levels = Array(10).fill(1);
 const muted = new Set(), soloed = new Set();
 let clickOn = false, countIn = false, gridOn = true, sidebarOn = true;
 let zoom = 1, viewStart = 0;
+let practice = { speed: 100, key: 0 }; // the speed and key being heard
+let wanted = { speed: 100, key: 0 };   // and the ones asked for, being prepared
+let practiceFiles = null;              // their files, when not the song's own
+let practiceTimer = null, practiceGoal = 0;
+let busy = false;
 
 // ---- words, in English and Indonesian, as the Mac app has them
 const WORDS = {
@@ -53,8 +58,19 @@ const WORDS = {
   "key": ["Nada dasar dan tangga nada", "Key and scale"],
   "key.none": ["Nada dasar lagu ini belum ditemukan.", "This song's key hasn't been found."],
   "key.change": ["Ganti", "Change"],
-  "shortcuts": ["Pintasan: Spasi putar, Enter kembali ke awal, M klik, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan. Klik trek untuk pindah ke sana; seret untuk menggeser saat diperbesar.",
-                "Shortcuts: Space plays, Enter goes back to the start, M toggles the click, = and - zoom in and out, 0 shows the whole song, G toggles the grid. Click a track to go there; drag to move along when zoomed in."],
+  "practice": ["Tempo dan nada", "Speed and key"],
+  "practice.speed": ["Tempo", "Speed"],
+  "practice.key": ["Nada", "Key"],
+  "practice.normal": ["Kembali normal", "Back to normal"],
+  "chords.now": ["Sekarang", "Now"],
+  "chords.next": ["Berikutnya", "Next"],
+  "fix.chords": ["Perbaiki akor", "Fix the chords"],
+  "fix.here": ["Akor di posisi ini", "Chord at this point"],
+  "fix.new": ["Mulai akor baru di sini", "Start a new chord here"],
+  "fix.remove": ["Hapus akor ini", "Remove this chord"],
+  "fix.detect": ["Deteksi ulang", "Detect again"],
+  "shortcuts": ["Pintasan: Spasi putar, Enter kembali ke awal, M klik, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan. Klik trek atau akor untuk pindah ke sana; seret untuk menggeser saat diperbesar.",
+                "Shortcuts: Space plays, Enter goes back to the start, M toggles the click, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid. Click a track or a chord to go there; drag to move along when zoomed in."],
 };
 const t = (id, en) => (lang === "id" ? id : en);
 const word = (key) => t(...WORDS[key]);
@@ -91,6 +107,7 @@ function message(code) {
           "This graphics card couldn't run this model, so it won't be offered again."],
     helper: ["Mesin pemisah tidak berjalan. Rinciannya ada di StemSplitterZ.log.", "The splitting engine isn't running. Details are in StemSplitterZ.log."],
     output: ["Tidak ada output audio yang bisa dibuka.", "No audio output could be opened."],
+    practice: ["Tempo atau nada ini gagal disiapkan. Tutup aplikasi lain, lalu coba lagi.", "This speed or key couldn't be prepared. Close other apps, then try again."],
   }[code];
   return said ? t(...said) : t("Ada yang gagal. Rinciannya di StemSplitterZ.log.", "Something failed. Details are in StemSplitterZ.log.");
 }
@@ -119,6 +136,7 @@ async function home() {
   invoke("ready", { cells: [], cell: 1 });
   song = line = wave = job = null;
   preview = false;
+  resetPractice();
   show("start");
   requestAnimationFrame(ink);
   hello = await ask("hello").catch(() => hello); // a model may be downloaded now
@@ -314,12 +332,21 @@ async function cancel() {
 }
 
 // ---- opening a song
-const files = () => STEMS.map((stem) => ((stem === "kick" && !song.kick) || (stem === "lead" && !song.lead)) ? "" : `${song.folder}/${stem}.wav`);
+const files = () => practiceFiles ?? STEMS.map((stem) => ((stem === "kick" && !song.kick) || (stem === "lead" && !song.lead)) ? "" : `${song.folder}/${stem}.wav`);
 const load = () => invoke("load", { files: files(), beats: line?.beats ?? [], downbeat: line?.downbeat ?? 0,
-                                    perBar: line?.per_bar ?? 4, speed: 100, family });
+                                    perBar: line?.per_bar ?? 4, speed: practice.speed, family });
+
+function resetPractice() {
+  clearTimeout(practiceTimer);
+  practiceGoal += 1;
+  practice = { speed: 100, key: 0 };
+  wanted = { speed: 100, key: 0 };
+  practiceFiles = null;
+}
 
 async function openSong(name) {
   try {
+    resetPractice();
     song = await ask("song", { song: name });
     line = await ask("view", { song: name }).catch(() => null);
     wave = null;
@@ -352,6 +379,8 @@ function enterMixer() {
   lanes();
   controls();
   keyView();
+  practiceView();
+  chordView();
   applyLevels();
   requestAnimationFrame(redraw);
 }
@@ -723,8 +752,198 @@ async function tick() {
     playhead();
     const now = cueAt(state.position);
     if (now !== tick.cue) { tick.cue = now; rail(); }
+    const beat = beatAt(state.position), chord = chordAt(state.position);
+    if (beat !== tick.beat || chord !== tick.chord) { tick.beat = beat; tick.chord = chord; chordView(); }
   }
   requestAnimationFrame(tick);
+}
+
+// ---- speed and key: the old version plays on until the new one is ready (the Mac app's want and prepare)
+function want(speed = wanted.speed, key = wanted.key) {
+  if (preview || !song) return;
+  wanted = { speed: Math.min(Math.max(speed, 50), 125), key: Math.min(Math.max(key, -6), 6) };
+  practiceView();
+  clearTimeout(practiceTimer);
+  const goal = ++practiceGoal, asked = { ...wanted }, name = song.song;
+  practiceTimer = setTimeout(async () => {
+    try {
+      for (;;) {
+        const reply = await ask("practice", { song: name, speed: asked.speed, key: asked.key });
+        if (goal !== practiceGoal || song?.song !== name) return;
+        if (reply.state === "failed") throw "practice";
+        if (reply.state === "ready") {
+          const view = await ask("view", { song: name, key: asked.key });
+          if (goal !== practiceGoal || song?.song !== name) return;
+          practiceFiles = asked.speed === 100 && asked.key === 0 ? null : reply.files;
+          practice = asked;
+          line = view;
+          family += 1; // other audio: a short crossfade, not a cut
+          await load();
+          note(t("Tempo dan nada siap.", "The new speed and key are ready."));
+          keyView(); practiceView(); chordView(); controls(); redraw();
+          return;
+        }
+        note(`${t("Menyiapkan tempo dan nada… ", "Preparing the new speed and key… ")}${Math.round(reply.progress * 100)}%`);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    } catch (code) {
+      if (goal !== practiceGoal) return;
+      wanted = { ...practice };
+      practiceView();
+      note(message(code));
+    }
+  }, 450);
+}
+
+function note(text) {
+  $("note").hidden = !text;
+  $("note").textContent = text;
+}
+
+function practiceView() {
+  $("practice").hidden = $("fixChord").hidden = preview;
+  $("chords").hidden = preview;
+  $("speedText").textContent = `${wanted.speed}%`;
+  $("slower").disabled = wanted.speed <= 50;
+  $("faster").disabled = wanted.speed >= 125;
+  $("lower").disabled = wanted.key <= -6;
+  $("higher").disabled = wanted.key >= 6;
+  const shift = wanted.key === 0 ? "" : (wanted.key > 0 ? `+${wanted.key}` : `${wanted.key}`);
+  // The letter is the key being heard; while a new one is prepared, only the shift changes.
+  if (line?.key_letter && wanted.key === practice.key) {
+    const mode = line.key_mode === "minor" ? "minor" : t("mayor", "major");
+    $("keyText").textContent = `${line.key_letter} ${mode}${shift ? ` (${shift})` : ""}`;
+  } else {
+    $("keyText").textContent = shift || "0";
+  }
+  $("normal").hidden = wanted.speed === 100 && wanted.key === 0;
+  $("slower").title = $("faster").title = t("[ dan ] mengubah tempo", "[ and ] change the speed");
+}
+
+// ---- beats, chords and cues, changed through the helper (the Mac app's edit)
+async function edit(action, params = {}) {
+  if (!song || preview) return;
+  const slow = action.startsWith("detect");
+  if (slow) { busy = true; fixView(); note(t("Menganalisis lagu…", "Listening to the song…")); }
+  try {
+    const view = await ask("edit", { song: song.song, action, key: practice.key, at: state.position, ...params });
+    if (!song) return;
+    line = view;
+    await load();
+    keyView(); practiceView(); chordView(); controls(); redraw();
+    if (slow) note(view.beats?.length ? "" : t("Ketukan tidak ditemukan.", "No beat found."));
+  } catch (code) {
+    note(message(code));
+  }
+  if (slow) { busy = false; fixView(); }
+}
+
+// ---- the chords: now and next, their guitar shapes, and eight bars with a cell per beat
+function beatAt(time) {
+  const beats = line?.beats ?? [];
+  let beat = -1;
+  for (let lo = 0, hi = beats.length - 1; lo <= hi;) {
+    const m = (lo + hi) >> 1;
+    if (beats[m] <= time + EDGE) { beat = m; lo = m + 1; } else hi = m - 1;
+  }
+  return beat;
+}
+
+function chordAt(time) {
+  const chords = line?.chords ?? [];
+  let found = -1;
+  for (let k = 0; k < chords.length && chords[k].t <= time + EDGE; k++) found = k;
+  return found;
+}
+
+function chordView() {
+  if (!song || preview) return;
+  const chords = line?.chords ?? [];
+  const index = Math.max(0, chordAt(state.position));
+  for (const [nameEl, shapeEl, k] of [["nowName", "nowShape", index], ["nextName", "nextShape", index + 1]]) {
+    const chord = chords[k];
+    $(nameEl).textContent = chord?.name ?? "";
+    shape($(shapeEl), chord?.frets?.length === 6 ? chord.frets : null);
+  }
+  const perBar = Math.max(1, line?.per_bar ?? 4), downbeat = line?.downbeat ?? 0;
+  const beat = beatAt(state.position);
+  const bar = beat < downbeat ? 0 : Math.floor((beat - downbeat) / perBar);
+  const page = Math.floor(bar / 8);
+  const cells = line?.cells ?? [];
+  $("chart").replaceChildren(...[0, 4].map((offset) => {
+    const row = document.createElement("div");
+    row.className = "row";
+    for (let b = page * 8 + offset; b < page * 8 + offset + 4; b++) {
+      const measure = document.createElement("div");
+      measure.className = "bar";
+      for (let step = 0; step < perBar; step++) {
+        const k = b * perBar + step, cell = cells[k], at = k + downbeat;
+        const button = document.createElement("button");
+        button.textContent = cell?.name ?? "";
+        button.className = [cell ? (cell.fresh ? "fresh" : "old") : "none", beat === at ? "now" : ""].join(" ");
+        button.disabled = !cell;
+        button.style.zIndex = String(16 - step); // a long name may run over the next beat
+        button.setAttribute("aria-label", `Bar ${b + 1}, ${step + 1} ${cell?.name ?? ""}`);
+        button.onclick = () => line?.beats?.[at] !== undefined && seek(line.beats[at] - EDGE);
+        measure.append(button);
+      }
+      row.append(measure);
+    }
+    return row;
+  }));
+  fixView();
+}
+
+// A chord's shape on the guitar's neck, as the Mac app's GuitarShape.
+function shape(el, frets) {
+  const { g } = canvas(el);
+  if (!frets) return;
+  const ink = css("--ink");
+  const used = frets.filter((f) => f > 0);
+  const top = (used.length ? Math.max(...used) : 0) <= 4 ? 1 : Math.min(...used);
+  const x = (string) => 16 + string * 14, y = (fret) => 18 + fret * 18;
+  g.strokeStyle = ink;
+  g.fillStyle = ink;
+  g.lineWidth = 1;
+  g.beginPath();
+  for (let s = 0; s < 6; s++) { g.moveTo(x(s), y(0)); g.lineTo(x(s), y(4)); }
+  for (let f = 0; f < 5; f++) { g.moveTo(x(0), y(f)); g.lineTo(x(5), y(f)); }
+  g.stroke();
+  g.font = font(11);
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  if (top === 1) g.fillRect(x(0) - 0.5, y(0) - 3, 71, 4);
+  else g.fillText(String(top), 96, y(0.5));
+  frets.forEach((fret, s) => {
+    if (fret > 0) { g.beginPath(); g.arc(x(s), y(fret - top + 0.5), 5.5, 0, Math.PI * 2); g.fill(); }
+    else g.fillText(fret === 0 ? "○" : "×", x(s), 7);
+  });
+}
+
+// The sidebar's Fix the chords: the chord at this point.
+function fixView() {
+  const chords = line?.chords ?? [];
+  const index = chordAt(state.position);
+  const chord = chords[Math.max(0, index)];
+  const letters = line?.letters ?? [];
+  if (document.activeElement !== $("chordRoot")) {
+    $("chordRoot").replaceChildren(new Option("–", "-1"), ...letters.map((l, k) => new Option(l, String(k))));
+    $("chordRoot").value = String(chord?.root ?? -1);
+  }
+  const kinds = [["", t("mayor", "major")], ["m", "minor"], ["7", "7"], ["maj7", "maj7"], ["m7", "m7"],
+                 ["sus4", "sus4"], ["dim", "dim"], ["5", "5 (power)"]];
+  if (document.activeElement !== $("chordKind")) {
+    $("chordKind").replaceChildren(...kinds.map(([code, title]) => new Option(title, code)));
+    $("chordKind").value = chord?.kind ?? "";
+  }
+  $("chordKind").disabled = chord?.root == null;
+  $("removeChord").disabled = index < 1;
+  $("detectChords").disabled = busy;
+}
+
+function setChord() {
+  const root = Number($("chordRoot").value);
+  edit("set_chord", { root: root < 0 ? null : root, kind: $("chordKind").value });
 }
 
 // ---- the sidebar: the key and scale
@@ -752,18 +971,13 @@ function keyView() {
   $("keyRoot").replaceChildren(...(scale ? [] : [new Option("–", "-1")]), ...letters.map((l, k) => new Option(l, String(k))));
   $("keyRoot").value = String(scale?.root ?? -1);
   $("keyMode").value = scale?.mode ?? "major";
-  $("keyRoot").disabled = $("keyMode").disabled = preview || !letters.length;
+  // While a new key is prepared, the letters are the old one's.
+  $("keyRoot").disabled = $("keyMode").disabled = preview || !letters.length || wanted.key !== practice.key;
 }
 
-async function setKey() {
+function setKey() {
   const root = Number($("keyRoot").value);
-  if (root < 0 || !song) return;
-  try {
-    line = await ask("edit", { song: song.song, action: "set_key", root, mode: $("keyMode").value });
-    keyView();
-  } catch (code) {
-    problem(message(code));
-  }
+  if (root >= 0) edit("set_key", { root, mode: $("keyMode").value });
 }
 
 // ---- wiring
@@ -786,6 +1000,16 @@ $("fit").onclick = fit;
 $("pan").oninput = () => pan(Number($("pan").value));
 $("gridOn").onchange = () => { gridOn = $("gridOn").checked; drawGrid(); };
 $("keyRoot").onchange = setKey;
+$("slower").onclick = () => want(wanted.speed - 5);
+$("faster").onclick = () => want(wanted.speed + 5);
+$("lower").onclick = () => want(wanted.speed, wanted.key - 1);
+$("higher").onclick = () => want(wanted.speed, wanted.key + 1);
+$("normal").onclick = () => want(100, 0);
+$("chordRoot").onchange = setChord;
+$("chordKind").onchange = setChord;
+$("newChord").onclick = () => edit("new_chord");
+$("removeChord").onclick = () => edit("remove_chord");
+$("detectChords").onclick = () => edit("detect_chords");
 $("keyMode").onchange = setKey;
 $("sidebarOn").onclick = () => { sidebarOn = !sidebarOn; $("sidebar").hidden = !sidebarOn; requestAnimationFrame(redraw); };
 seekable(document.querySelector(".track.tempo .content"));
@@ -795,6 +1019,7 @@ document.addEventListener("keydown", (e) => {
   if (!song || $("mixer").hidden) return;
   const keys = {
     " ": togglePlay, Enter: () => seek(0), m: () => $("clickOn").disabled || $("clickOn").click(),
+    "[": () => want(wanted.speed - 5), "]": () => want(wanted.speed + 5),
     "=": () => zoomTo(zoom * 2), "+": () => zoomTo(zoom * 2), "-": () => zoomTo(zoom * 0.5), "0": fit,
     g: () => { gridOn = !gridOn; $("gridOn").checked = gridOn; drawGrid(); },
   };

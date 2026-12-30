@@ -150,6 +150,33 @@ body.dropping .drop { outline: 3px solid var(--accent); outline-offset: -3px; }
 .scale dt { color: var(--muted); }
 .scale dd { margin: 0; user-select: text; }
 .change { display: flex; align-items: center; gap: 8px; }
+.side { width: 100%; }
+.stepper { display: flex; align-items: center; gap: 8px; }
+.stepper button { min-width: 32px; padding: 2px 8px; }
+.stepper .value { min-width: 48px; text-align: center; }
+.stepper .value.wide { min-width: 112px; }
+
+/* The chords: now and next with their guitar shapes, and eight bars of them, a cell per beat. */
+.chords { display: flex; height: 190px; background: var(--board); border: 1px solid var(--line); flex: none; }
+.hands { width: 280px; flex: none; display: flex; gap: 14px; padding: 14px; border-right: 1px solid var(--line); }
+.hand { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.hand strong { font-size: 26px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 34px; }
+.hand.next { opacity: .6; }
+.hand canvas { width: 104px; height: 98px; }
+.chart { flex: 1; min-width: 0; display: grid; grid-template-rows: 1fr 1fr; }
+.chart .row { display: flex; border-top: 1px solid var(--line); }
+.chart .row:first-child { border-top: 0; }
+.chart .bar { flex: 1; display: flex; min-width: 0; }
+.chart .bar + .bar { border-left: 1.5px solid var(--ink); }
+.chart button { flex: 1; min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 10px 0 0 7px;
+                text-align: left; align-items: flex-start; position: relative; font-size: 17px; overflow: visible; white-space: nowrap; }
+.chart button:disabled { opacity: 1; }
+.chart button.fresh { font-weight: 600; }
+.chart button.old { color: var(--muted); }
+.chart button.now { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.chart button::after { content: ""; position: absolute; left: 50%; bottom: 12px; width: 4px; height: 4px; margin-left: -2px;
+                       border-radius: 2px; background: var(--muted); opacity: .5; }
+.chart button.none::after { opacity: 0; }
 .change select { padding: 3px 8px; }
 
 .problem { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: min(560px, 90vw);
