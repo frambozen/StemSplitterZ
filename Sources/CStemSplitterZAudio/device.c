@@ -153,7 +153,7 @@ int32_t ssz_open_outputs(ssz_engine *engine) {
     return d ? d->outputs : 0;
 }
 
-#else /* elsewhere the engine is only rendered by tests */
+#elif !defined(_WIN32) /* on Linux the engine is only rendered by tests; Windows: device_windows.c */
 int32_t ssz_devices_refresh(void) { return 0; }
 const char *ssz_device_name(int32_t i) { (void)i; return ""; }
 const char *ssz_device_uid(int32_t i) { (void)i; return ""; }

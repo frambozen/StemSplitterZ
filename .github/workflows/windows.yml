@@ -1,6 +1,7 @@
 name: Windows
-# The Python helper on Windows, the first step towards a Windows version: its tests, and a real split with the
-# model on the processor. The playback engine and the app are macOS only for now.
+# Towards a Windows version: the Python helper's tests and a real split with the model on the processor, and the
+# playback engine built with clang and measured sample by sample, with its WASAPI output (a build machine may
+# have no sound device; then opening one has to fail cleanly). The app itself is macOS only for now.
 on: [push, pull_request, workflow_dispatch]
 jobs:
   helper:

@@ -54,14 +54,14 @@ void ssz_set_route(ssz_engine *engine, int32_t source, int32_t left, int32_t rig
 /* Fills outputs[channel][frame] at 44.1 kHz. */
 void ssz_render(ssz_engine *engine, float *const *outputs, int32_t channels, int32_t frames);
 
-/* Devices (macOS). Call ssz_devices_refresh, then ask by index. */
+/* Devices (Core Audio on macOS, WASAPI on Windows). Call ssz_devices_refresh, then ask by index. */
 int32_t ssz_devices_refresh(void);
 const char *ssz_device_name(int32_t index);
 const char *ssz_device_uid(int32_t index);
 int32_t ssz_device_outputs(int32_t index);
 int32_t ssz_device_is_default(int32_t index);
 int32_t ssz_device_changes(void);                     /* goes up when devices change */
-int32_t ssz_open(ssz_engine *engine, const char *uid); /* "" = Mac's default. 0 = ok */
+int32_t ssz_open(ssz_engine *engine, const char *uid); /* "" = the system's default. 0 = ok */
 void ssz_close(ssz_engine *engine);
 int32_t ssz_open_outputs(ssz_engine *engine);
 void ssz_test_output(ssz_engine *engine, int32_t output); /* three clicks on one output */

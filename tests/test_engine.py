@@ -1,5 +1,6 @@
-"""Measures the C playback engine sample by sample. Runs on macOS and Linux."""
+"""Measures the C playback engine sample by sample. Runs on macOS, Windows and Linux."""
 import ctypes as C
+import os
 import platform
 import subprocess
 import sys
@@ -11,9 +12,6 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-if sys.platform == "win32":  # the engine is built with cc against CoreAudio or Linux; Windows has neither yet
-    pytest.skip("the playback engine is not built on Windows yet", allow_module_level=True)
-
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "Sources" / "CStemSplitterZAudio"
 RATE, BPM = 44100, 120
@@ -21,12 +19,18 @@ TMP = Path(tempfile.mkdtemp())
 
 
 def build():
-    lib = TMP / "libssz.so"
-    # The chip this Python runs as, which is x86_64 under Rosetta, where cc on its own builds for arm64.
-    extra = ["-arch", platform.machine(), "-framework", "CoreAudio", "-framework", "AudioToolbox",
-             "-framework", "CoreFoundation"] if sys.platform == "darwin" else ["-D_GNU_SOURCE", "-lm", "-lpthread"]
-    subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-fPIC", "-shared", f"-I{SRC}/include",
-                    *map(str, SRC.glob("*.c")), "-o", str(lib), *extra], check=True)
+    sources = [f"-I{SRC}/include", *map(str, SRC.glob("*.c"))]
+    if sys.platform == "win32":  # clang, against Windows' own libraries (WASAPI)
+        lib = TMP / "ssz.dll"
+        command = ["clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-shared", "-D_CRT_SECURE_NO_WARNINGS", *sources,
+                   "-o", str(lib), "-lole32", "-lavrt"]
+    else:
+        lib = TMP / "libssz.so"
+        # The chip this Python runs as, which is x86_64 under Rosetta, where cc on its own builds for arm64.
+        extra = ["-arch", platform.machine(), "-framework", "CoreAudio", "-framework", "AudioToolbox",
+                 "-framework", "CoreFoundation"] if sys.platform == "darwin" else ["-D_GNU_SOURCE", "-lm", "-lpthread"]
+        command = ["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-fPIC", "-shared", *sources, "-o", str(lib), *extra]
+    subprocess.run(command, check=True)
     x = C.CDLL(str(lib))
     V, I, D, S = C.c_void_p, C.c_int32, C.c_double, C.c_char_p
     for name, back, args in [
@@ -36,7 +40,9 @@ def build():
         ("is_playing", I, [V]), ("position", D, [V]), ("count", I, [V]), ("set_level", None, [V, I, C.c_float]),
         ("set_on", None, [V, I, I]), ("set_route", None, [V, I, I, I]), ("test_output", None, [V, I]),
         ("song_family", None, [V, I]), ("set_ready", None, [V, C.c_char_p, I, D]), ("is_waiting", I, [V]),
-        ("render", None, [V, C.POINTER(C.POINTER(C.c_float)), I, I])]:
+        ("render", None, [V, C.POINTER(C.POINTER(C.c_float)), I, I]), ("devices_refresh", I, []),
+        ("device_name", S, [I]), ("device_uid", S, [I]), ("device_outputs", I, [I]), ("device_is_default", I, [I]),
+        ("open", I, [V, S]), ("close", None, [V]), ("open_outputs", I, [V])]:
         f = getattr(x, "ssz_" + name)
         f.restype, f.argtypes = back, args
     return x
@@ -381,3 +387,53 @@ def test_lead_guitar_becomes_its_own_stem_without_a_dip():
     assert np.allclose(p.run(0.3)[0][-1000:], 0.15, atol=1e-4)
     p.only(3)
     assert np.allclose(p.run(0.3)[0][-1000:], 0.2, atol=1e-4)
+
+
+def test_devices_are_listed_and_the_default_plays():
+    """The real outputs (WASAPI on Windows, Core Audio on macOS): with a sound device, the default opens and its
+    clock moves the song on, silently; with none (a build machine may have none), opening fails cleanly."""
+    count = lib.ssz_devices_refresh()
+    for i in range(count):
+        assert lib.ssz_device_uid(i) and lib.ssz_device_outputs(i) >= 1
+    e = lib.ssz_create()
+    try:
+        error = lib.ssz_open(e, b"")
+        if not any(lib.ssz_device_is_default(i) for i in range(count)):
+            assert error != 0
+            return
+        assert error == 0 and lib.ssz_open_outputs(e) >= 1
+        for i in range(10):
+            lib.ssz_set_level(e, i, 0.0)  # heard by no one
+        s = lib.ssz_song_new(100)
+        for i, f in enumerate(FILES):
+            assert lib.ssz_song_stem(s, i, str(f).encode()) == 0
+        lib.ssz_use_song(e, s)
+        lib.ssz_play(e, 0)
+        time.sleep(1.5)
+        assert 0.5 < lib.ssz_position(e) < 3
+        lib.ssz_close(e)
+        assert lib.ssz_open_outputs(e) == 0
+    finally:
+        lib.ssz_destroy(e)
+
+
+def test_a_stem_can_be_replaced_while_it_plays():
+    """Splitting off the kick or the lead replaces drums.wav or guitar.wav while the song plays: the engine must
+    not hold the file so tightly that this fails, as Windows would if it were opened without sharing."""
+    folder = TMP / "replaced"
+    folder.mkdir(exist_ok=True)
+    paths = [folder / f"{i}.wav" for i in range(6)]
+    for path in paths:
+        sf.write(str(path), np.tile([0.25, -0.25], (2 * RATE, 1)), RATE, subtype="PCM_16")
+    p = Player(stems=paths)
+    p.only(0)
+    p.play(0)
+    assert np.allclose(p.run(0.3)[0][1000:], 0.25, atol=1e-3)
+    newer = folder / "new.wav"
+    sf.write(str(newer), np.tile([0.5, -0.5], (2 * RATE, 1)), RATE, subtype="PCM_16")
+    os.replace(newer, paths[0])  # as the helper does
+    assert np.allclose(p.run(0.3)[0][1000:], 0.25, atol=1e-3)  # the song in hand plays on
+    p.use(stems=paths)  # and the app's next song has the new sound
+    p.run(0.3)
+    assert np.allclose(p.run(0.3)[0], 0.5, atol=1e-3)
+    p.destroy()

@@ -1,12 +1,16 @@
+#define _USE_MATH_DEFINES /* M_PI on Windows */
 #include "CStemSplitterZAudio.h"
 #include "internal.h"
-#include <fcntl.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define strdup _strdup
+#else
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
-#include <unistd.h>
+#endif
 
 enum { RATE = 44100, FADE = 256, VOICES = 48, CLICK_LENGTH = 1764, CELLS = 1024 };
 #define EDGE 0.01 /* sections begin this long before their first hit */
@@ -26,12 +30,32 @@ static uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (
 static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 
 static void wav_close(wav *w) {
+#ifdef _WIN32
+    if (w->map) UnmapViewOfFile(w->map);
+#else
     if (w->map) munmap(w->map, w->size);
+#endif
     memset(w, 0, sizeof *w);
 }
 
 static int wav_open(wav *w, const char *path) {
     memset(w, 0, sizeof *w);
+#ifdef _WIN32
+    /* Paths come in UTF-8. Others may go on writing, renaming and replacing the file, as they can on macOS. */
+    WCHAR wide[4096];
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, 4096)) return -1;
+    HANDLE file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return -1;
+    LARGE_INTEGER length;
+    if (!GetFileSizeEx(file, &length) || length.QuadPart < 44) { CloseHandle(file); return -1; }
+    w->size = (size_t)length.QuadPart;
+    HANDLE mapping = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
+    CloseHandle(file);
+    w->map = mapping ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) : NULL;
+    if (mapping) CloseHandle(mapping); /* the view keeps it */
+    if (!w->map) return -1;
+#else
     int file = open(path, O_RDONLY);
     if (file < 0) return -1;
     struct stat info;
@@ -40,6 +64,7 @@ static int wav_open(wav *w, const char *path) {
     w->map = mmap(NULL, w->size, PROT_READ, MAP_SHARED, file, 0);
     close(file);
     if (w->map == MAP_FAILED) { w->map = NULL; return -1; }
+#endif
     const uint8_t *p = w->map;
     if (memcmp(p, "RIFF", 4) || memcmp(p + 8, "WAVE", 4)) { wav_close(w); return -2; }
     size_t at = 12;
@@ -229,8 +254,8 @@ struct ssz_engine {
     float click[2][CLICK_LENGTH];
     /* main thread only */
     ssz_song *songs;
-    pthread_mutex_t songs_lock; /* main and prefetch threads; never the audio thread */
-    pthread_t prefetch;
+    ssz_lock songs_lock; /* main and prefetch threads; never the audio thread */
+    ssz_thread prefetch;
     _Atomic int quit;
     struct ssz_device *device;
 };
@@ -243,20 +268,24 @@ static void touch_song(ssz_song *s, double time, double seconds) {
         wav_touch(&s->stems[i], (int64_t)(time * s->stretch), (int64_t)(seconds * s->stretch));
 }
 
-static void *prefetch(void *context) {
-    ssz_engine *e = context;
+static void prefetch_loop(ssz_engine *e) {
     while (!atomic_load(&e->quit)) {
-        pthread_mutex_lock(&e->songs_lock);
+        ssz_lock_take(&e->songs_lock);
         ssz_song *s = e->songs; /* the newest */
         if (s) {
             touch_song(s, atomic_load(&e->position), 6);
             if (s->loop_end > 0) touch_song(s, s->loop_start, 3);
         }
-        pthread_mutex_unlock(&e->songs_lock);
-        usleep(200000);
+        ssz_lock_give(&e->songs_lock);
+        ssz_nap_ms(200);
     }
-    return NULL;
 }
+
+#ifdef _WIN32
+static DWORD WINAPI prefetch(void *context) { prefetch_loop(context); return 0; }
+#else
+static void *prefetch(void *context) { prefetch_loop(context); return NULL; }
+#endif
 
 ssz_engine *ssz_create(void) {
     ssz_engine *e = calloc(1, sizeof *e);
@@ -271,8 +300,12 @@ ssz_engine *ssz_create(void) {
         e->click[0][i] = (float)(sin(2 * M_PI * 1000 * t) * shape * 0.6);
         e->click[1][i] = (float)(sin(2 * M_PI * 1600 * t) * shape * 0.9);
     }
-    pthread_mutex_init(&e->songs_lock, NULL);
+    ssz_lock_init(&e->songs_lock);
+#ifdef _WIN32
+    e->prefetch = CreateThread(NULL, 0, prefetch, e, 0, NULL);
+#else
     pthread_create(&e->prefetch, NULL, prefetch, e);
+#endif
     return e;
 }
 
@@ -280,16 +313,21 @@ void ssz_destroy(ssz_engine *e) {
     if (!e) return;
     ssz_close(e);
     atomic_store(&e->quit, 1);
+#ifdef _WIN32
+    WaitForSingleObject(e->prefetch, INFINITE);
+    CloseHandle(e->prefetch);
+#else
     pthread_join(e->prefetch, NULL);
+#endif
     while (e->songs) { ssz_song *s = e->songs; e->songs = s->next; ssz_song_free(s); }
-    pthread_mutex_destroy(&e->songs_lock);
+    ssz_lock_end(&e->songs_lock);
     free(e);
 }
 
 void ssz_use_song(ssz_engine *e, ssz_song *s) {
     if (!s || s->length == INT64_MAX) { ssz_song_free(s); return; }
     touch_song(s, atomic_load(&e->position), 1);
-    pthread_mutex_lock(&e->songs_lock);
+    ssz_lock_take(&e->songs_lock);
     s->next = e->songs;
     e->songs = s;
     atomic_store(&e->pending, s);
@@ -302,7 +340,7 @@ void ssz_use_song(ssz_engine *e, ssz_song *s) {
         if (old != used && age >= 4) { *link = old->next; ssz_song_free(old); }
         else link = &old->next;
     }
-    pthread_mutex_unlock(&e->songs_lock);
+    ssz_lock_give(&e->songs_lock);
 }
 
 void ssz_play(ssz_engine *e, int32_t count_in) {
@@ -324,9 +362,9 @@ void ssz_set_ready(ssz_engine *e, const uint8_t *cells, int32_t count, double ce
 }
 
 void ssz_seek(ssz_engine *e, double time) {
-    pthread_mutex_lock(&e->songs_lock);
+    ssz_lock_take(&e->songs_lock);
     if (e->songs) touch_song(e->songs, time, 1);
-    pthread_mutex_unlock(&e->songs_lock);
+    ssz_lock_give(&e->songs_lock);
     atomic_store(&e->seek_time, time < 0 ? 0 : time);
     atomic_store(&e->position, time < 0 ? 0 : time); /* shown at once, even with no device */
     atomic_fetch_add(&e->seek_number, 1);
