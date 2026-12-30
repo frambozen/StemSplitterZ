@@ -84,7 +84,7 @@ def gpu_kind():
         if "+cu" not in importlib.metadata.version("torch"):  # PyTorch built without CUDA ("2.5.1+cu124" has it)
             return None
         found = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-                               capture_output=True, text=True, timeout=20).stdout
+                               capture_output=True, text=True, timeout=20, **paths.QUIET).stdout
         return "cuda" if any(float(line) >= CUDA_MEMORY for line in found.split() if line.strip()) else None
     except (OSError, subprocess.SubprocessError, ValueError, importlib.metadata.PackageNotFoundError):
         return None  # no NVIDIA driver, say

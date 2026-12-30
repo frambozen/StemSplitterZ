@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from . import paths
+
 RATE = 44100
 MAX_SECONDS = 10 * 60
 MAX_BYTES = 200 * 1024 * 1024
@@ -31,7 +33,7 @@ def _convert(source: Path, target: Path) -> bool:
                          "-t", str(MAX_SECONDS + 1), "-c:a", "pcm_f32le", str(target)])
     for command in commands:
         try:
-            done = subprocess.run(command, capture_output=True, timeout=180)
+            done = subprocess.run(command, capture_output=True, timeout=180, **paths.QUIET)
         except subprocess.TimeoutExpired:
             continue
         if done.returncode == 0 and target.exists():

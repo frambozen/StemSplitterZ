@@ -7,6 +7,7 @@ import hashlib
 import multiprocessing
 import os
 import shutil
+import sys
 import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -35,6 +36,16 @@ def render(source: str, target: str, speed: int, key: int) -> None:
     sf.write(target + ".part", out.T, rate, subtype="PCM_16", format="WAV")
     os.replace(target + ".part", target)
 
+
+
+def _spawning():
+    """Worker processes started afresh. On Windows with pythonw.exe beside python.exe: it opens no console window."""
+    context = multiprocessing.get_context("spawn")
+    if sys.platform == "win32":
+        quiet = Path(sys.executable).with_name("pythonw.exe")
+        if quiet.is_file():
+            context.set_executable(str(quiet))
+    return context
 
 class Practice:
     def __init__(self, cache: Path):
@@ -102,8 +113,7 @@ class Practice:
                 self._stop()  # only the newest choice matters
                 self._tidy()
                 place.mkdir(parents=True, exist_ok=True)
-                self.pool = ProcessPoolExecutor(self._workers(frames, speed),
-                                                multiprocessing.get_context("spawn"))
+                self.pool = ProcessPoolExecutor(self._workers(frames, speed), _spawning())
                 parts = [s for s in (*STEMS, *PARTS) if (folder / f"{s}.wav").is_file()]
                 job = [self.pool.submit(render, str(folder / f"{s}.wav"),
                                         str(place / f"{s}.wav"), speed, 0 if s in UNPITCHED else key)

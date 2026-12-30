@@ -1413,3 +1413,13 @@ def test_pytorch_kick_and_lead_models_split_a_stereo_piece():
 def test_physical_memory_is_known_on_every_system():
     from stemsplitterz import engine
     assert 1 << 30 < engine.physical_memory() < 1 << 44  # between 1 GB and 16 TB
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own speech")
+def test_windows_speaks_cue_names(tmp_path, monkeypatch):
+    """Through System.Speech, not the beeps used where a computer has no speech."""
+    from stemsplitterz import paths, voice
+    monkeypatch.setattr(paths, "SUPPORT", tmp_path)
+    made = voice.file("Chorus", "en")
+    sound, rate = sf.read(str(made))
+    assert made.name != "beeps.wav" and 0.2 < len(sound) / rate < 3

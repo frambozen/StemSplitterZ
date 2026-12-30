@@ -66,7 +66,7 @@ def probe(url: str) -> dict:
     cmd = [*_ytdlp_command(), "--no-download", "--print", '{"title":%(title)j,"duration":%(duration)j}',
            "--no-playlist", "--no-warnings", "--", url]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30, **paths.QUIET)
     except subprocess.TimeoutExpired:
         raise DownloadError("timed out fetching metadata")
     if result.returncode != 0:
@@ -87,7 +87,7 @@ def probe(url: str) -> dict:
 def _run(cmd, on_progress, cancel):
     """One run of yt-dlp: (exit code, the last lines it printed, to explain a failure)."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, bufsize=1)
+                            text=True, bufsize=1, **paths.QUIET)
 
     def _watch_cancel():
         """Kill the subprocess if the job is cancelled."""

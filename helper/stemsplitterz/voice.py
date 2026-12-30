@@ -1,8 +1,10 @@
-"""Spoken cue names, made by macOS's own `say` command. Nothing goes online."""
+"""Spoken cue names, made by the computer's own speech: macOS's `say`, or Windows' speech (SAPI). Nothing goes
+online."""
 import hashlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 from functools import lru_cache
@@ -37,19 +39,54 @@ def _beeps() -> np.ndarray:
                            for f in (520, 660, 880)]).astype(np.float32)
 
 
-def _made(text: str, lang: str):
-    """Speech as mono 44.1 kHz, or None where the Mac cannot provide it."""
-    if not text or not shutil.which("say"):
-        return None
-    voice = _voice(lang)
-    with tempfile.TemporaryDirectory() as temp:
-        made = Path(temp) / "voice.wav"
+# Windows' own speech, through System.Speech: the words arrive on its input, so none of them is read as a command,
+# in an Indonesian voice where one is installed (a Windows language pack brings one), else the default one.
+_SAPI = r"""
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Speech
+$speech = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$voice = $speech.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like $args[1] } |
+    Select-Object -First 1
+if ($voice) { $speech.SelectVoice($voice.VoiceInfo.Name) }
+$speech.SetOutputToWaveFile($args[0])
+$speech.Speak([Console]::In.ReadToEnd())
+$speech.Dispose()
+"""
+
+
+def _spoken(text: str, lang: str, made: Path) -> bool:
+    """The words as a WAV at `made`, by the computer's own speech; False where it has none."""
+    if sys.platform == "win32":
+        script = made.with_name("speak.ps1")
+        script.write_text(_SAPI, encoding="utf-8")
+        command = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                   str(made), "id-*" if lang == "id" else "en-*"]
+        given = text.encode("utf-8")
+    elif shutil.which("say"):
+        voice = _voice(lang)
         command = ["say", "-o", str(made), "--file-format=WAVE", "--data-format=LEI16@22050"]
         command += ["-v", voice] if voice else []
+        given = text.encode()
+    else:
+        return False
+    try:
+        subprocess.run(command, input=given, capture_output=True, timeout=20, check=True, **paths.QUIET)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return made.is_file()
+
+
+def _made(text: str, lang: str):
+    """Speech as mono 44.1 kHz, or None where the computer cannot provide it."""
+    if not text:
+        return None
+    with tempfile.TemporaryDirectory() as temp:
+        made = Path(temp) / "voice.wav"
+        if not _spoken(text, lang, made):
+            return None
         try:
-            subprocess.run(command, input=text, text=True, capture_output=True, timeout=20, check=True)
             data, rate = sf.read(str(made), dtype="float32", always_2d=True)
-        except (OSError, subprocess.SubprocessError, sf.LibsndfileError):
+        except sf.LibsndfileError:
             return None
     data = data.mean(1)
     loud = np.flatnonzero(np.abs(data) > 0.01)
