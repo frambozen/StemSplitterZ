@@ -143,6 +143,11 @@ def _local_period(curve, hint, octave=None):
     local = np.array([np.median(tempo[max(0, i - reach):i + reach + 1]) for i in range(len(tempo))])
     home = 60 * FPS / steady
     local = local * 2.0 ** np.round(np.log2(home / local))
+    if hint:
+        # A tapped tempo may be the triplet beat of what the first pass counted in twos (68 tapped where it
+        # found 103 in a 12/8 ballad): then 3/2 or 2/3 brings each part nearer what was tapped.
+        steps = np.array([1, 1.5, 0.75, 2 / 3, 4 / 3])
+        local = local * steps[np.argmin(np.abs(np.log(home / np.outer(local, steps))), axis=1)]
     if octave is not None:  # parts counted in double time (see _double_time)
         local = local * np.interp(np.arange(len(local)), np.arange(len(octave)), octave)
     periods = follow(local, 0.12)[0].astype(float)
