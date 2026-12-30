@@ -22,7 +22,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build the DMG
         run: CHIP=${{ matrix.chip }} bash packaging/build-dmg.sh
       - name: The engine inside it separates a song
@@ -34,7 +34,7 @@ jobs:
           SSZ_SUPPORT="$RUNNER_TEMP/support" SSZ_OUTPUT="$RUNNER_TEMP/out" \
             "$APP/Contents/Resources/python/bin/python3" -m stemsplitterz selftest
           cd / && hdiutil detach "$M"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: StemSplitterZ-${{ matrix.name }}
           path: .build/StemSplitterZ-*-${{ matrix.name }}.dmg
@@ -47,8 +47,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           pattern: StemSplitterZ-*
           path: dmgs
