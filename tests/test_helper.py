@@ -1423,3 +1423,37 @@ def test_windows_speaks_cue_names(tmp_path, monkeypatch):
     made = voice.file("Chorus", "en")
     sound, rate = sf.read(str(made))
     assert made.name != "beeps.wav" and 0.2 < len(sound) / rate < 3
+
+
+def test_cuda_download_is_offered_followed_and_left_whole(tmp_path, monkeypatch):
+    """PyTorch's CUDA build for an NVIDIA card: pip's progress followed; cut short, nothing is left half there."""
+    from stemsplitterz import cuda, paths
+    monkeypatch.setattr(paths, "SUPPORT", tmp_path)
+    monkeypatch.setattr(paths, "CUDA", tmp_path / "cuda")
+    monkeypatch.setenv("SSZ_CUDA_OFFER", "1")
+    assert cuda.wanted() and not cuda.installed()
+    assert cuda.progress_of("Progress 1310720 of 2621440") == 0.5 and cuda.progress_of("Collecting torch") is None
+    assert "torch==2.8.0+cu126" in cuda.command(tmp_path / "x") and cuda.INDEX.startswith("https://download.pytorch.org/")
+    # A pip that prints progress, then makes torch: done, and in its place.
+    fake = tmp_path / "fakepip.py"
+    fake.write_text("import sys, pathlib\nprint('Progress 5 of 10', flush=True)\n"
+                    "target = pathlib.Path(sys.argv[sys.argv.index('--target') + 1])\n(target / 'torch').mkdir(parents=True)\n")
+    monkeypatch.setattr(cuda, "command", lambda target: [sys.executable, str(fake), "--target", str(target)])
+    download = cuda.Download()
+    download.start()
+    for _ in range(100):
+        if download.status()["state"] != "working":
+            break
+        time.sleep(0.05)
+    assert download.status()["state"] == "done" and cuda.installed() and not cuda.wanted()
+    # One that fails: no half-made folder left.
+    import shutil
+    shutil.rmtree(tmp_path / "cuda")
+    monkeypatch.setattr(cuda, "command", lambda target: [sys.executable, "-c", "print('no network'); raise SystemExit(1)"])
+    download = cuda.Download()
+    download.start()
+    for _ in range(100):
+        if download.status()["state"] != "working":
+            break
+        time.sleep(0.05)
+    assert download.status()["state"] == "failed" and not list(tmp_path.glob("cuda*"))

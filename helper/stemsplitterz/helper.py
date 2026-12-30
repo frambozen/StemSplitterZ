@@ -9,7 +9,7 @@ import os
 import threading
 from pathlib import Path
 
-from . import __version__, ALL_STEMS, STEMS, audio, engine, paths, settings, timeline, voice
+from . import __version__, ALL_STEMS, STEMS, audio, cuda, engine, paths, settings, timeline, voice
 from .jobs import Studio
 from .practice import Practice
 
@@ -25,6 +25,7 @@ class Helper:
         self.studio = Studio()
         self.editing = threading.Lock()
         self.earlier = {}  # song: the beats before each of the last few changes to them, for undo_beats
+        self.cuda_download = cuda.Download()
 
     def hello(self):
         return {"version": __version__, "output": str(paths.OUTPUT), "max_minutes": audio.MAX_SECONDS // 60,
@@ -47,6 +48,14 @@ class Helper:
         if source.stat().st_size > audio.MAX_BYTES:
             raise audio.StemError("too_big")
         return self.studio.submit(source, source.name, keep=True)
+
+    # ---- PyTorch's CUDA build, for an NVIDIA card (Windows)
+    def cuda(self):
+        return {"wanted": cuda.wanted(), "installed": cuda.installed(), "megabytes": cuda.MEGABYTES,
+                **self.cuda_download.status()}
+
+    def fetch_cuda(self):
+        return self.cuda_download.start()
 
     def split_url(self, url):
         return self.studio.submit_url(url)

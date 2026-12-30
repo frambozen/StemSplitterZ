@@ -77,6 +77,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             helper::ask,
             helper::helper_problem,
+            helper::restart_helper,
             menu_language,
             helper::save_take,
             helper::voice_bytes,

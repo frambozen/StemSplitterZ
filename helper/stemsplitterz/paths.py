@@ -9,6 +9,10 @@ _HOME = (Path(os.environ.get("LOCALAPPDATA", "~/AppData/Local")) if sys.platform
 SUPPORT = Path(os.environ.get("SSZ_SUPPORT", str(_HOME))).expanduser()
 OUTPUT = Path(os.environ.get("SSZ_OUTPUT", "~/Music/StemSplitterZ")).expanduser()
 MODELS = SUPPORT / "models"
+# PyTorch's CUDA build, downloaded once for an NVIDIA card (cuda.py): found before the processor-only one.
+CUDA = SUPPORT / "cuda"
+if (CUDA / "torch").is_dir() and str(CUDA) not in sys.path:
+    sys.path.insert(0, str(CUDA))
 # Programs the helper starts (ffmpeg, yt-dlp, speech) without a console window of their own: the app starts the
 # helper without one, and on Windows each console program would otherwise flash one on the screen.
 QUIET = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW

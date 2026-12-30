@@ -48,6 +48,7 @@ let clip = null, clipFile = null, previewingClip = false, loopBeforeClip = null,
 const WORDS = {
   "setup.title": ["Mesin pemisah belum siap", "The splitting engine isn't ready"],
   "setup.what": ["Pasang StemSplitterZ lagi, lalu buka aplikasinya kembali.", "Install StemSplitterZ again, then open the app again."],
+  "cuda.title": ["Dukungan GPU NVIDIA", "NVIDIA GPU support"],
   "start.title": ["Pisahkan lagu menjadi stem-stemnya", "Split a song into its stems"],
   "start.choose": ["Pilih lagu atau seret ke sini", "Choose a song or drop it here"],
   "start.url": ["Atau tempel URL YouTube", "Or paste a YouTube URL"],
@@ -188,6 +189,7 @@ async function home() {
   requestAnimationFrame(ink);
   hello = await ask("hello").catch(() => hello); // a model may be downloaded now
   choices();
+  cudaView();
   try {
     const songs = await ask("songs");
     $("library").hidden = !songs.length;
@@ -264,6 +266,55 @@ function choices() {
   if (lead) $("leadNote").textContent = after(lead.slow, ["model AI memisahkan gitar melodi dari gitar ritem", "the AI model splits the lead off the rhythm guitar"])
     + (lead.ready ? "" : t(" Unduhan 337 MB saat pertama kali.", " Downloads 337 MB the first time."))
     + t(" Lisensinya belum pasti, jadi pakai untuk keperluan pribadi saja.", " Its licence is unverified, so keep it to personal use.");
+}
+
+// PyTorch's CUDA build for an NVIDIA card, downloaded once; the splitting engine starts again to take it in.
+let cudaWatching = false;
+async function cudaView() {
+  const offer = await ask("cuda").catch(() => null);
+  $("cudaOffer").hidden = !offer || !(offer.wanted || offer.state === "working");
+  if ($("cudaOffer").hidden) return;
+  $("cudaNote").textContent = t(
+    `Komputer ini punya kartu grafis NVIDIA. Dengan dukungan GPU (unduhan ${(offer.megabytes / 1000).toFixed(1)} GB, sekali saja), lagu dipisahkan jauh lebih cepat, dan Kualitas tinggi, kick, serta gitar melodi bisa dipakai.`,
+    `This computer has an NVIDIA graphics card. With GPU support (a ${(offer.megabytes / 1000).toFixed(1)} GB download, once), songs split much faster, and High quality, the kick and the lead guitar can be used.`);
+  const working = offer.state === "working";
+  $("fetchCuda").textContent = working ? t("Mengunduh…", "Downloading…") : t("Unduh dukungan GPU", "Download GPU support");
+  $("fetchCuda").disabled = working;
+  $("cudaMeter").hidden = !working;
+  $("cudaProgress").style.width = `${offer.progress * 100}%`;
+  $("cudaState").textContent = working ? `${Math.round(offer.progress * 100)}%` : "";
+  if (working && !cudaWatching) watchCuda();
+}
+
+async function watchCuda() {
+  cudaWatching = true;
+  try {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 700));
+      const offer = await ask("cuda").catch(() => null);
+      if (!offer) return;
+      if (offer.state === "working") { if (!$("start").hidden) cudaView(); continue; }
+      if (offer.state === "failed") return problem(t("Dukungan GPU tidak bisa diunduh. Periksa internet dan ruang disk, lalu coba lagi.",
+                                                     "GPU support couldn't be downloaded. Check the internet connection and disk space, then try again."));
+      // Arrived: the splitting engine starts again, and finds the card.
+      await invoke("restart_helper");
+      hello = await ask("hello").catch(() => hello);
+      choices();
+      cudaView();
+      return;
+    }
+  } finally {
+    cudaWatching = false;
+  }
+}
+
+async function fetchCuda() {
+  try {
+    await ask("fetch_cuda");
+    cudaView();
+  } catch (code) {
+    problem(message(code));
+  }
 }
 
 async function setting(change) {
@@ -1273,17 +1324,23 @@ async function setVoice(k, path) {
   }
 }
 
+// Plays the cue's voice once. The sound output is made at the click: a web view lets a page start sound only
+// then, and the voice arrives a moment later.
 async function hearVoice(k) {
   const cue = line?.cues?.[k];
   const file = cue && voices[voiceKey(cue)];
   if (!file) return;
+  const context = new AudioContext();
   try {
     const bytes = await invoke("voice_bytes", { path: file });
-    const audio = new Audio(URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "audio/wav" })));
-    audio.onended = () => URL.revokeObjectURL(audio.src);
-    audio.play();
+    const sound = context.createBufferSource();
+    sound.buffer = await context.decodeAudioData(new Uint8Array(bytes).buffer);
+    sound.connect(context.destination);
+    sound.onended = () => context.close();
+    sound.start();
   } catch (code) {
-    problem(message(code));
+    context.close();
+    problem(message(typeof code === "string" ? code : "internal"));
   }
 }
 
@@ -2481,6 +2538,7 @@ $("byurl").onsubmit = byUrl;
 $("url").oninput = () => ($("urlgo").disabled = !$("url").value.trim());
 $("standard").onclick = () => setting({ model: "htdemucs_6s" });
 $("best").onclick = () => setting({ model: "bs-roformer-sw" });
+$("fetchCuda").onclick = fetchCuda;
 $("kickOn").onchange = () => setting({ kick: $("kickOn").checked });
 $("leadOn").onchange = () => setting({ lead: $("leadOn").checked });
 $("cancel").onclick = cancel;

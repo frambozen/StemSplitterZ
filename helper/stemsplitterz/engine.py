@@ -81,13 +81,22 @@ def gpu_kind():
             gpus = json.loads(found).get("SPDisplaysDataType", [])
             return "mps" if any("radeon" in g.get("sppci_model", "").lower()
                                 or "amd" in g.get("spdisplays_vendor", "").lower() for g in gpus) else None
-        if "+cu" not in importlib.metadata.version("torch"):  # PyTorch built without CUDA ("2.5.1+cu124" has it)
+        if "+cu" not in importlib.metadata.version("torch"):  # PyTorch built without CUDA ("2.8.0+cu126" has it)
             return None
+        return "cuda" if nvidia() else None
+    except (OSError, subprocess.SubprocessError, ValueError, importlib.metadata.PackageNotFoundError):
+        return None
+
+
+@lru_cache(maxsize=None)
+def nvidia() -> bool:
+    """An NVIDIA card with CUDA_MEMORY or more (nvidia-smi comes with its driver), whatever PyTorch is installed."""
+    try:
         found = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
                                capture_output=True, text=True, timeout=20, **paths.QUIET).stdout
-        return "cuda" if any(float(line) >= CUDA_MEMORY for line in found.split() if line.strip()) else None
-    except (OSError, subprocess.SubprocessError, ValueError, importlib.metadata.PackageNotFoundError):
-        return None  # no NVIDIA driver, say
+        return any(float(line) >= CUDA_MEMORY for line in found.split() if line.strip())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False  # no NVIDIA driver, say
 
 
 @lru_cache(maxsize=None)

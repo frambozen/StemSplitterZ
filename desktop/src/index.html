@@ -66,6 +66,15 @@
         <label class="check"><input id="leadOn" type="checkbox"> <span data-t="choice.lead"></span></label>
         <p id="leadNote" class="small muted"></p>
       </section>
+      <section id="cudaOffer" class="block tight" hidden>
+        <h2 data-t="cuda.title"></h2>
+        <p id="cudaNote" class="small muted"></p>
+        <div class="actions-row">
+          <button id="fetchCuda"></button>
+          <span id="cudaMeter" class="meter mini" hidden><span id="cudaProgress"></span></span>
+          <span id="cudaState" class="small muted"></span>
+        </div>
+      </section>
       <section id="library" class="block" hidden>
         <h2 data-t="start.recent"></h2>
         <ul id="songs" class="songs"></ul>

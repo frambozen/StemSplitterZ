@@ -15,9 +15,9 @@ pub struct Helper {
     input: Mutex<Option<ChildStdin>>,
     waiting: Waiting,
     next: AtomicU64,
-    _process: Option<Child>,
+    process: Mutex<Option<Child>>,
     /// Why there is no helper (no Python found, say): every request then fails with "helper".
-    problem: Option<String>,
+    problem: Mutex<Option<String>>,
 }
 
 /// Where StemSplitterZ keeps its own files, as the helper's paths.py says.
@@ -75,14 +75,40 @@ fn source() -> PathBuf {
 
 impl Helper {
     pub fn start() -> Helper {
-        Self::spawn().unwrap_or_else(|problem| {
-            eprintln!("StemSplitterZ: {problem}");
-            Helper { input: Mutex::new(None), waiting: Waiting::default(), next: AtomicU64::new(1), _process: None,
-                     problem: Some(problem) }
-        })
+        let helper = Helper { input: Mutex::new(None), waiting: Waiting::default(), next: AtomicU64::new(1),
+                              process: Mutex::new(None), problem: Mutex::new(None) };
+        helper.connect();
+        helper
     }
 
-    fn spawn() -> Result<Helper, String> {
+    /// Starts the helper, or notes why it could not start.
+    fn connect(&self) {
+        match self.spawn() {
+            Ok((input, process)) => {
+                *self.input.lock().unwrap() = Some(input);
+                *self.process.lock().unwrap() = Some(process);
+                *self.problem.lock().unwrap() = None;
+            }
+            Err(problem) => {
+                eprintln!("StemSplitterZ: {problem}");
+                *self.problem.lock().unwrap() = Some(problem);
+            }
+        }
+    }
+
+    /// The helper stopped and started again: after PyTorch's CUDA build arrived, which only a new one takes in.
+    /// Requests still waiting on the old one hear "helper".
+    pub fn restart(&self) {
+        *self.input.lock().unwrap() = None; // the old one reads to the end of its input, and stops
+        if let Some(mut old) = self.process.lock().unwrap().take() {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
+        self.waiting.lock().unwrap().clear();
+        self.connect();
+    }
+
+    fn spawn(&self) -> Result<(ChildStdin, Child), String> {
         let (python, source) = (python()?, source());
         std::fs::create_dir_all(support()).map_err(|e| e.to_string())?;
         // What the helper says about itself goes to a log, as on the Mac (~/Library/Logs/StemSplitterZ.log).
@@ -104,8 +130,8 @@ impl Helper {
         }
         let mut process = command.spawn().map_err(|e| format!("{}: {e}", python.display()))?;
         let output = process.stdout.take().ok_or("no output from the helper")?;
-        let waiting = Waiting::default();
-        let replies = waiting.clone();
+        let input = process.stdin.take().ok_or("no input to the helper")?;
+        let replies = self.waiting.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(output).lines().map_while(Result::ok) {
                 let Ok(reply) = serde_json::from_str::<Value>(&line) else { continue };
@@ -116,13 +142,12 @@ impl Helper {
             }
             replies.lock().unwrap().clear(); // the helper stopped: everyone still waiting hears "helper"
         });
-        Ok(Helper { input: Mutex::new(process.stdin.take()), waiting, next: AtomicU64::new(1),
-                    _process: Some(process), problem: None })
+        Ok((input, process))
     }
 
     /// One request, and its reply's result; an error is the helper's code ("format", "not_found", ...).
     pub fn request(&self, method: &str, params: Value) -> Result<Value, String> {
-        if self.problem.is_some() {
+        if self.problem.lock().unwrap().is_some() {
             return Err("helper".into());
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -229,7 +254,14 @@ pub fn open_web(app: tauri::AppHandle, url: String, title: String) -> Result<(),
 /// Why the helper did not start (no Python found, say), for the page to say so; None when it is running.
 #[tauri::command]
 pub fn helper_problem(helper: tauri::State<'_, Arc<Helper>>) -> Option<String> {
-    helper.problem.clone()
+    helper.problem.lock().unwrap().clone()
+}
+
+/// Starts the helper again, off the main thread.
+#[tauri::command]
+pub async fn restart_helper(helper: tauri::State<'_, Arc<Helper>>) -> Result<(), String> {
+    let helper = Arc::clone(&helper);
+    tauri::async_runtime::spawn_blocking(move || helper.restart()).await.map_err(|e| e.to_string())
 }
 
 /// The page's way to the helper: `ask(method, params)`, waited for off the main thread.

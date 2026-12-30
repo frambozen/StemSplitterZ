@@ -81,6 +81,7 @@ h2 { font-size: 14px; font-weight: 600; margin: 24px 0 8px; }
 body.dropping .drop { outline: 3px solid var(--accent); outline-offset: -3px; }
 .block { display: flex; flex-direction: column; gap: 8px; margin: 0; }
 .block.tight { gap: 6px; }
+.actions-row { display: flex; align-items: center; gap: 12px; }
 .block h2, .block p { margin: 0; }
 .url { display: flex; gap: 10px; }
 .url input { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: var(--board); border: 1px solid var(--line);
