@@ -10,6 +10,8 @@ let lang = "en";
 let hello = null;
 let song = null; // the song in the mixer: the helper's "song" reply
 let job = null;
+let preview = false; // the mixer plays a song still being split
+let family = 0; // the preview and the finished song share one, so one takes over from the other without a gap
 const mix = STEMS.map(() => ({ level: 1, mute: false, solo: false }));
 let clickOn = false;
 
@@ -19,6 +21,9 @@ const WORDS = {
   "start.what": ["Drum, bas, vokal, gitar, piano, dan lainnya, masing-masing dengan volumenya sendiri.",
                  "Drums, bass, vocals, guitar, piano and the rest, each with its own volume."],
   "start.choose": ["Pilih lagu…", "Choose a song…"],
+  "start.or": ["atau", "or"],
+  "start.split": ["Pisahkan", "Split"],
+  "start.url": ["Tempel URL YouTube", "Paste a YouTube URL"],
   "start.recent": ["Lagu terakhir", "Recent songs"],
   "start.none": ["Belum ada lagu yang dipisahkan.", "No songs split yet."],
   "split.cancel": ["Batal", "Cancel"],
@@ -37,6 +42,7 @@ function translate() {
   document.documentElement.lang = lang;
   $("language").textContent = lang === "id" ? "ID" : "EN";
   for (const el of document.querySelectorAll("[data-t]")) el.textContent = word(el.dataset.t);
+  $("url").placeholder = word("start.url");
   $("clicker").textContent = word(clickOn ? "mixer.on" : "mixer.off");
   if (hello) {
     $("limits").textContent = t(
@@ -52,6 +58,7 @@ function message(code) {
     too_long: ["Lagu ini terlalu panjang. Potong dulu, lalu coba lagi.", "This song is too long. Trim it, then try again."],
     too_big: ["File ini terlalu besar. Coba versi FLAC atau MP3.", "This file is too large. Try a FLAC or MP3 version."],
     unreadable: ["Lagu ini tidak bisa dibaca.", "This song can't be read."],
+    download: ["URL ini tidak bisa diunduh. Periksa kembali URL-nya.", "This URL couldn't be downloaded. Check the URL and try again."],
     model: ["Model belum bisa dimuat. Sambungkan internet untuk mengunduhnya, lalu coba lagi.",
             "The model couldn't be loaded. Connect to the internet to download it, then try again."],
     memory: ["Memori tidak cukup.", "Not enough memory."],
@@ -85,7 +92,10 @@ function show(screen, where = "") {
 // ---- start
 async function home() {
   invoke("pause");
+  invoke("ready", { cells: [], cell: 1 });
   song = null;
+  preview = false;
+  job = null; // a split still going on carries on; its song turns up in the list
   show("start");
   try {
     const songs = await ask("songs");
@@ -107,8 +117,18 @@ async function home() {
 async function choose() {
   const path = await open({ multiple: false, filters: [{ name: t("Audio", "Audio"), extensions: hello?.extensions ?? ["wav", "mp3", "flac", "m4a"] }] });
   if (!path) return;
+  start(ask("split", { path }));
+}
+
+async function byUrl(event) {
+  event.preventDefault();
+  start(ask("split_url", { url: $("url").value.trim() }));
+  $("url").value = "";
+}
+
+async function start(asked) {
   try {
-    job = await ask("split", { path });
+    job = await asked;
     follow();
   } catch (code) {
     problem(message(code));
@@ -117,25 +137,89 @@ async function choose() {
 
 // ---- splitting
 const STAGES = {
-  waiting: ["Menunggu", "Waiting"], reading: ["Membaca lagu", "Reading the song"], model: ["Menyiapkan model", "Preparing the model"],
+  waiting: ["Menunggu", "Waiting"], downloading: ["Mengunduh audio", "Downloading audio"],
+  ffmpeg: ["Mengunduh ffmpeg (sekali saja)", "Downloading ffmpeg (only once)"], reading: ["Membaca lagu", "Reading the song"], model: ["Menyiapkan model", "Preparing the model"],
   fetching: ["Mengunduh model (sekali saja)", "Downloading the model (only once)"],
   separating: ["Memisahkan stem", "Splitting stems"], saving: ["Menyimpan stem, ketukan, dan akor", "Saving stems, beats and chords"],
 };
 
+// The split's progress; as soon as its first part is split, the mixer plays it while the rest is split.
 async function follow() {
   show("splitting");
   $("splitname").textContent = job.name;
-  while (job && (job.state === "waiting" || job.state === "working")) {
+  const mine = job.id;
+  while (job?.id === mine && (job.state === "waiting" || job.state === "working")) {
     const stage = STAGES[job.stage] ? t(...STAGES[job.stage]) : job.stage;
     $("stage").textContent = `${stage} ${Math.round(job.progress * 100)}%`;
     $("progress").style.width = `${job.progress * 100}%`;
+    if (job.preview?.ready.includes(true)) await listen(job.preview);
     await new Promise((r) => setTimeout(r, 400));
-    try { job = await ask("job", { id: job.id }); } catch (code) { problem(message(code)); return home(); }
+    if (job?.id !== mine) return; // gone home, or another split
+    try { job = await ask("job", { id: mine }); } catch (code) { problem(message(code)); return home(); }
   }
-  if (!job) return;
-  if (job.state === "done") return openSong(job.song);
+  if (job?.id !== mine) return;
+  if (job.state === "done") return preview ? finish(job.song) : openSong(job.song);
   if (job.state === "failed") problem(message(job.error));
   home();
+}
+
+async function listen(part) {
+  await invoke("ready", { cells: part.ready, cell: part.cell });
+  if (!preview) {
+    family += 1;
+    song = { song: job.name, folder: "", seconds: part.seconds, peaks: part.peaks, kick: false, lead: false };
+    try {
+      // The preview has the six stems; no kick or lead yet.
+      await invoke("load", { files: [...part.files, "", ""], beats: [], downbeat: 0, perBar: 4, speed: 100, family });
+    } catch { return; } // not readable yet: stay on the progress screen
+    preview = true;
+    invoke("seek", { time: 0 });
+    show("mixer", job.name);
+    $("length").textContent = clock(part.seconds);
+    $("seek").max = part.seconds;
+    $("facts").textContent = "";
+    rows();
+    applyMix();
+  } else if (part.peaks.length) {
+    song.peaks = part.peaks;
+    document.querySelectorAll(".row canvas").forEach((c) => draw(c, song.peaks[Number(c.parentNode.dataset.stem)] ?? []));
+  }
+  $("note").hidden = false;
+  $("note").textContent = t(`Bagian lain masih dipisahkan… ${Math.round(job.progress * 100)}%. Ketukan, tempo, dan nada menyusul.`,
+                            `Still splitting the rest… ${Math.round(job.progress * 100)}%. Beats, tempo and key come after.`);
+}
+
+// The finished stems take over where the preview is, without a gap.
+async function finish(name) {
+  try {
+    song = await ask("song", { song: name });
+    const view = await ask("view", { song: name }).catch(() => null);
+    await load(view);
+    await invoke("ready", { cells: [], cell: 1 });
+    preview = false;
+    $("note").textContent = t("Selesai. Stem-stemnya ada di ", "Finished. The stems are in ") + song.folder;
+    show("mixer", name);
+    facts(view);
+    rows();
+    applyMix();
+  } catch (code) {
+    problem(message(code));
+  }
+}
+
+function files() {
+  return STEMS.map((stem) => ((stem === "kick" && !song.kick) || (stem === "lead" && !song.lead)) ? "" : `${song.folder}/${stem}.wav`);
+}
+
+function load(view) {
+  return invoke("load", { files: files(), beats: view?.beats ?? [], downbeat: view?.downbeat ?? 0,
+                          perBar: view?.per_bar ?? 4, speed: 100, family });
+}
+
+function facts(view) {
+  $("length").textContent = clock(song.seconds);
+  $("seek").max = song.seconds;
+  $("facts").textContent = view ? `${Math.round(view.bpm)} BPM · ${view.key_letter} ${t(view.key_mode === "minor" ? "minor" : "mayor", view.key_mode)}` : "";
 }
 
 async function cancel() {
@@ -149,12 +233,11 @@ async function openSong(name) {
   try {
     song = await ask("song", { song: name });
     const view = await ask("view", { song: name }).catch(() => null);
-    const files = STEMS.map((stem) => ((stem === "kick" && !song.kick) || (stem === "lead" && !song.lead)) ? "" : `${song.folder}/${stem}.wav`);
-    await invoke("load", { files, beats: view?.beats ?? [], downbeat: view?.downbeat ?? 0, perBar: view?.per_bar ?? 4, speed: 100, family: 0 });
+    family += 1;
+    await load(view);
+    $("note").hidden = true;
     show("mixer", name);
-    $("length").textContent = clock(song.seconds);
-    $("seek").max = song.seconds;
-    $("facts").textContent = view ? `${Math.round(view.bpm)} BPM · ${view.key_letter} ${t(view.key_mode === "minor" ? "minor" : "mayor", view.key_mode)}` : "";
+    facts(view);
     rows();
     applyMix();
   } catch (code) {
@@ -238,7 +321,13 @@ $("choose").onclick = choose;
 $("cancel").onclick = cancel;
 $("play").onclick = toggle;
 $("seek").oninput = () => { seeking = true; $("time").textContent = clock(Number($("seek").value)); };
-$("seek").onchange = () => { invoke("seek", { time: Number($("seek").value) }); seeking = false; };
+$("seek").onchange = () => {
+  const time = Number($("seek").value);
+  invoke("seek", { time });
+  seeking = false;
+  if (preview && job) ask("focus", { id: job.id, seconds: time }).catch(() => {}); // split that part next
+};
+$("byurl").onsubmit = byUrl;
 $("clicker").onclick = () => { clickOn = !clickOn; applyMix(); };
 $("language").onclick = () => {
   lang = lang === "id" ? "en" : "id";

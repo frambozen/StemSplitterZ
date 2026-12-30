@@ -19,6 +19,7 @@ extern "C" {
     fn ssz_position(engine: *mut c_void) -> f64;
     fn ssz_count(engine: *mut c_void) -> i32;
     fn ssz_is_waiting(engine: *mut c_void) -> i32;
+    fn ssz_set_ready(engine: *mut c_void, cells: *const u8, count: i32, cell_seconds: f64);
     fn ssz_set_level(engine: *mut c_void, source: i32, level: f32);
     fn ssz_set_on(engine: *mut c_void, source: i32, on: i32);
     fn ssz_devices_refresh() -> i32;
@@ -127,6 +128,14 @@ pub struct Status {
 #[tauri::command]
 pub fn status(player: State<Player>) -> Status {
     player.status()
+}
+
+/// For a song still being split: which cells of `cell` seconds are ready (none listed: all of it). The engine
+/// fades out at the edge of what is ready, waits there, and goes on when more arrives.
+#[tauri::command]
+pub fn ready(player: State<Player>, cells: Vec<bool>, cell: f64) {
+    let bytes: Vec<u8> = cells.iter().map(|&c| c as u8).collect();
+    unsafe { ssz_set_ready(player.engine(), bytes.as_ptr(), bytes.len() as i32, cell) }
 }
 
 /// A source's volume and whether it is heard: stems 0-7, 8 the click, 9 the cues.

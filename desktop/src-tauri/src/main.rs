@@ -36,6 +36,7 @@ fn main() {
             engine::pause,
             engine::seek,
             engine::status,
+            engine::ready,
             engine::mix,
             engine::devices,
             engine::open_device,

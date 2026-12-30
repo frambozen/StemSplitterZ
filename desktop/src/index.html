@@ -19,7 +19,14 @@
     <section class="target">
       <h1 data-t="start.title"></h1>
       <p class="muted" data-t="start.what"></p>
-      <button id="choose" class="primary" data-t="start.choose"></button>
+      <div class="actions">
+        <button id="choose" class="primary" data-t="start.choose"></button>
+        <span class="muted" data-t="start.or"></span>
+        <form id="byurl" class="url">
+          <input id="url" type="url" required autocomplete="off" spellcheck="false">
+          <button class="primary" data-t="start.split"></button>
+        </form>
+      </div>
       <p id="limits" class="small muted"></p>
     </section>
     <section>
@@ -48,6 +55,7 @@
       <span id="length" class="time">0:00</span>
       <span id="facts" class="facts"></span>
     </section>
+    <p id="note" class="note muted" hidden></p>
     <section id="rows" class="rows"></section>
     <section class="row click">
       <span class="name" data-t="mixer.click"></span>
