@@ -2,6 +2,14 @@ StemSplitterZ splits a song into stems on your Mac — drums, bass, vocals, guit
 plus the kick and the lead guitar on their own — with a mixer, metronome, chords, tabs, cues and
 stage outputs to practise and play along. Songs are never uploaded: everything runs on your Mac.
 
+## New in 1.1.1
+
+- **Time signatures.** Songs in 3/4, 5/4, 6/8 or 7/4 are no longer counted in 4: StemSplitterZ finds how
+  many beats a bar has from what repeats from bar to bar, so the click accents beat 1, the count-in is one
+  bar of the song, and cues and the chord chart follow its bars. Fix the beat shows it next to the tempo
+  (89 BPM · 3/4), and **Time signature** sets it by hand, kept when the beats are found again. A song in
+  6/8 may come out as 3/4 (each half bar); choose 6/8 there. For a song split before, press **Detect again**.
+
 ## New in 1.1.0
 
 - **Intel Macs.** StemSplitterZ now comes as a DMG for Intel Macs too (macOS 14 or later). On one with an AMD
@@ -21,8 +29,8 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
 ## Install
 
 1. Download the DMG for your Mac below (Apple menu › About This Mac says which chip it has):
-   - **StemSplitterZ-1.1.0-apple-silicon.dmg** for an M1 or later
-   - **StemSplitterZ-1.1.0-intel.dmg** for an Intel Mac
+   - **StemSplitterZ-1.1.1-apple-silicon.dmg** for an M1 or later
+   - **StemSplitterZ-1.1.1-intel.dmg** for an Intel Mac
 
    Open it and drag **StemSplitterZ** onto **Applications**. If you have an earlier version, replace it; your
    songs and settings stay.
@@ -37,8 +45,8 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
 - **Stems** from a file or a YouTube URL, playing while the rest is still splitting; a standard model
   and a slower High quality one
 - **Mixer** with volume, mute and solo per stem, and an output per stem for the stage
-- **Metronome** that follows the band, with tempo marks where the tempo changes — big changes and
-  double-time parts included — and a count-in
+- **Metronome** that follows the band, in the song's own time signature, with tempo marks where the tempo
+  changes — big changes and double-time parts included — and a count-in
 - **Fix the beat** by hand: half or double one section, or set the tempo of some bars from the sidebar or
   by Option-clicking the metronome track, hearing and seeing the new tempo before you set it, with Undo
 - **Chords** as a chart with guitar shapes, and **key and scale** with the pentatonic and where the root
@@ -50,5 +58,5 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
 ## Good to know
 
 - The optional High quality, kick and lead/rhythm models have no clear licence: personal use only.
-- Detected tempo, chords and key can be off on some songs; all of them can be fixed by hand in the app.
+- Detected tempo, time signature, chords and key can be off on some songs; all of them can be fixed by hand in the app.
 - YouTube sometimes refuses a download for a moment; StemSplitterZ tries again before giving up.
