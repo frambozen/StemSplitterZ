@@ -68,18 +68,33 @@ jobs:
       - name: Installed as anyone would, the app splits a song and plays it
         shell: bash
         run: |
+          # Whatever goes wrong here is also said in an annotation, readable without signing in to see the log.
+          fail() { echo "::error::$1"; exit 1; }
           SETUP="$(ls windows/src-tauri/target/release/bundle/nsis/*.exe | head -1)"
-          "$SETUP" //S   # silently, into Program Files
-          APP="$(ls "/c/Program Files/StemSplitterZ/"*.exe | grep -iv uninstall | head -1)"
+          echo "installer: $SETUP ($(du -h "$SETUP" | cut -f1))"
+          # Silently, into Program Files; waited for, as an installer asking for administrator rights may start
+          # itself again and return before it is done.
+          powershell -NoProfile -Command "Start-Process -FilePath '$(cygpath -w "$SETUP")' -ArgumentList '/S' -Verb RunAs -Wait" \
+            || fail "the installer did not run"
+          DIR="/c/Program Files/StemSplitterZ"
+          [ -d "$DIR" ] || fail "nothing in $DIR after installing: $(ls '/c/Program Files' | tr '\n' ' ')"
+          APP="$(ls "$DIR"/*.exe | grep -iv uninstall | head -1)"
+          [ -n "$APP" ] || fail "no app in $DIR: $(ls "$DIR" | tr '\n' ' ')"
+          [ -x "$DIR/runtime/python/python.exe" ] || fail "no runtime\\python\\python.exe in $DIR: $(ls "$DIR" | tr '\n' ' ')"
           echo "installed: $APP"
           python -c "
           import numpy as np, soundfile as sf
           t = np.arange(20 * 44100) / 44100
           x = 0.4 * np.sin(2 * np.pi * 55 * t) * (t % 0.5 < 0.12) + 0.1 * np.sin(2 * np.pi * 440 * t)
           sf.write('check.wav', np.stack([x, x], 1), 44100)"
-          "$APP" --check check.wav   # with its own Python and helper, nothing else
+          # With its own Python and helper, nothing else.
+          "$APP" --check check.wav > check.txt 2>&1 || { cat check.txt; tail -5 check.txt | sed 's/^/::error::/'; \
+            tail -5 "$LOCALAPPDATA/StemSplitterZ/StemSplitterZ.log" 2>/dev/null | sed 's/^/::error::log: /'; exit 1; }
+          cat check.txt
       - uses: actions/upload-artifact@v6
+        if: success() || failure()   # also when the installed app's check failed, to look at it
         with:
           name: StemSplitterZ-windows-installer
+          if-no-files-found: ignore
           path: windows/src-tauri/target/release/bundle/nsis/*.exe
           compression-level: 0   # already compressed
