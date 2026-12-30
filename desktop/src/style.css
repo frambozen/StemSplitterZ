@@ -125,7 +125,8 @@ body.dropping .target { border-color: var(--accent); }
 .sidebar h2 { font-size: 14px; font-weight: 600; margin: 0; display: flex; gap: 8px; }
 .sidebar hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
 .row3 { display: flex; gap: 8px; }
-.row3 button { flex: 1; padding: 4px 6px; }
+.row3 button { flex: 1; padding: 4px 8px; white-space: nowrap; }
+.row3 button.icon { flex: 0 0 44px; display: grid; place-items: center; }
 .check { display: flex; align-items: center; gap: 8px; }
 .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 .scale { margin: 0; display: grid; grid-template-columns: 78px 1fr; gap: 4px 8px; font-size: 13px; }

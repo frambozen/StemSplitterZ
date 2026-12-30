@@ -60,7 +60,6 @@ const name = (i) => [t("Drum", "Drums"), "Bass", t("Vokal", "Vocals"),
 
 function translate() {
   document.documentElement.lang = lang;
-  $("language").textContent = lang === "id" ? "ID" : "EN";
   for (const el of document.querySelectorAll("[data-t]")) el.textContent = word(el.dataset.t);
   $("url").placeholder = word("start.url");
   $("sidebarOn").textContent = t("Panel samping", "Sidebar");
@@ -339,6 +338,8 @@ function controls() {
   $("pan").value = viewStart;
   $("zoomOut").title = t("Perkecil (-)", "Zoom out (-)");
   $("zoomIn").title = t("Perbesar (=)", "Zoom in (=)");
+  $("zoomOut").setAttribute("aria-label", $("zoomOut").title);
+  $("zoomIn").setAttribute("aria-label", $("zoomIn").title);
 }
 
 // The part of the song across the tracks, as the Mac app's TimeWindow.
@@ -706,12 +707,6 @@ $("keyMode").onchange = setKey;
 $("sidebarOn").onclick = () => { sidebarOn = !sidebarOn; $("sidebar").hidden = !sidebarOn; requestAnimationFrame(redraw); };
 seekable(document.querySelector(".track.tempo .content"));
 seekable(document.querySelector(".track.cues .content"));
-$("language").onclick = () => {
-  lang = lang === "id" ? "en" : "id";
-  ask("save_settings", { change: { lang } }).catch(() => {});
-  translate();
-  if (song) enterMixer();
-};
 document.addEventListener("keydown", (e) => {
   if (e.target.matches("input[type=url], input[type=text], select") || e.metaKey || e.altKey || e.ctrlKey) return;
   if (!song || $("mixer").hidden) return;
