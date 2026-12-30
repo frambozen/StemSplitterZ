@@ -34,10 +34,24 @@ pub fn support() -> PathBuf {
     }
 }
 
-/// The Python that runs the helper: SSZ_PYTHON, or install.sh's (or, on Windows, a venv in the same place).
+/// What the installer brought: its own Python with the splitting engine, and the helper (runtime/ beside the app
+/// on Windows; in its Resources in a Mac app).
+fn bundled() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let here = exe.parent()?;
+    [here.join("runtime"), here.join("../Resources/runtime")].into_iter().find(|dir| dir.is_dir())
+}
+
+/// The Python that runs the helper: SSZ_PYTHON, the app's own, or install.sh's (on Windows, a venv in the same place).
 fn python() -> Result<PathBuf, String> {
     if let Some(given) = std::env::var_os("SSZ_PYTHON") {
         return Ok(given.into());
+    }
+    if let Some(runtime) = bundled() {
+        let own = if cfg!(windows) { runtime.join("python").join("python.exe") } else { runtime.join("python/bin/python3") };
+        if own.is_file() {
+            return Ok(own);
+        }
     }
     let venv = support().join("venv");
     let found = if cfg!(windows) { venv.join("Scripts").join("python.exe") } else { venv.join("bin").join("python") };
@@ -48,10 +62,14 @@ fn python() -> Result<PathBuf, String> {
     }
 }
 
-/// The helper's source: SSZ_HELPER, or the helper folder of the repository this was built from.
+/// The helper's source: SSZ_HELPER, the app's own, or the helper folder of the repository this was built from.
 fn source() -> PathBuf {
-    std::env::var_os("SSZ_HELPER")
-        .map(PathBuf::from)
+    if let Some(given) = std::env::var_os("SSZ_HELPER") {
+        return given.into();
+    }
+    bundled()
+        .map(|runtime| runtime.join("helper"))
+        .filter(|helper| helper.join("stemsplitterz").is_dir())
         .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../helper")))
 }
 

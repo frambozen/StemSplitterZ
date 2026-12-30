@@ -23,4 +23,7 @@ torchaudio==2.2.2; sys_platform == "darwin" and platform_machine == "x86_64"
 # 4 GB or more, High quality, the kick and the lead need PyTorch's CUDA build (about 2.5 GB, from
 # https://download.pytorch.org/whl/cu124); the Windows installer is to bring that one, and engine.py looks for it.
 demucs==4.1.0; sys_platform == "win32"
+# Windows: these versions, so an NVIDIA card's CUDA build (torch 2.8.0+cu126) can take their place exactly.
+torch==2.8.0; sys_platform == "win32"
+torchaudio==2.8.0; sys_platform == "win32"
 onnxruntime==1.32.0; sys_platform == "win32"
