@@ -126,15 +126,16 @@ class Helper:
             if action in BEAT_EDITS:
                 before = self.studio.timeline(song)
                 stack = self.earlier.setdefault(song, [])
-                stack.append({k: before[k] for k in ("beats", "downbeat", "per_bar", "sure")})
+                stack.append({k: before.get(k, False) for k in ("beats", "downbeat", "per_bar", "sure", "meter_set")})
                 del stack[:-UNDOS]
             if action == "undo_beats":
                 line = self.studio.timeline(song)
                 if self.earlier.get(song):
                     line = self.studio.save_timeline(song, {**line, **self.earlier[song].pop()})
             elif action == "detect_beats":
-                line = self.studio.timeline(song)
-                line = self.studio.redetect(song, given.get("bpm"), line["per_bar"])
+                line = self.studio.redetect(song, given.get("bpm"))
+            elif action == "meter":
+                line = self.studio.set_meter(song, given["per_bar"])
             elif action == "detect_chords":
                 line = self.studio.redetect_chords(song)
             else:

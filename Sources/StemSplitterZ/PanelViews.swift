@@ -178,10 +178,12 @@ struct FixBeatView: View {
                 SideButton(model.t("Ini ketukan 1", "This is beat 1")) { model.edit("beat_one") }.disabled(model.line.beats.isEmpty)
                 SideButton(model.t("Ketuk tempo", "Tap tempo")) { model.tapTempo() }
             }
-            Picker(model.t("Ketukan per bar", "Beats per bar"),
+            Picker(model.t("Birama", "Time signature"),
                    selection: Binding(get: { model.line.perBar }, set: { model.edit("meter", ["per_bar": $0]) })) {
-                ForEach(2..<8, id: \.self) { Text("\($0)").tag($0) }
+                ForEach(2..<8, id: \.self) { Text("\($0)/\($0 == 6 ? 8 : 4)").tag($0) }
             }
+            .help(model.t("Ketukan per bar. Ditemukan sendiri; pilihan di sini tetap dipakai saat Deteksi ulang.",
+                          "Beats per bar. Found on its own; a choice made here is kept by Detect again."))
             SideButton(model.t("Deteksi ulang", "Detect again")) { model.edit("detect_beats") }.disabled(model.busy)
         }
     }
@@ -190,8 +192,10 @@ struct FixBeatView: View {
         guard model.line.bpm > 0 else { return "" }
         let own = Int(model.line.bpm.rounded())
         let speed = model.practice.speed
-        if speed == 100 { return "\(own) BPM" }
-        return "\(Int((model.line.bpm * Double(speed) / 100).rounded())) BPM (\(own) × \(speed)%)"
+        // Six beats a bar are eighths (6/8); the others quarters.
+        let meter = " · \(model.line.perBar)/\(model.line.perBar == 6 ? 8 : 4)"
+        if speed == 100 { return "\(own) BPM" + meter }
+        return "\(Int((model.line.bpm * Double(speed) / 100).rounded())) BPM (\(own) × \(speed)%)" + meter
     }
 }
 

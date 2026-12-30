@@ -170,9 +170,6 @@ def edit(line, action, at=0.0, **given):
         if mode not in STEPS:
             raise ValueError("unknown mode")
         return {**line, "key": {"root": (int(given["root"]) - int(given.get("key", 0))) % 12, "mode": mode}}
-    if action == "meter":
-        n = min(max(int(given["per_bar"]), 2), 7)
-        return {**line, "per_bar": n, "downbeat": line["downbeat"] % n}
 
     if action == "add_cue":
         t = at + EDGE

@@ -29,6 +29,9 @@ SLOWEST, FASTEST = 45, 230
 CLEAR = 0.22  # _clarity above this is a beat; noise stays below 0.2
 BAND_CLEAR = 0.15  # the other instruments, where neither drums nor bass are clear: they repeat less exactly
 SURE_BEAT = 1.15  # kicks this much stronger on the beats than halfway between: the beat is not in doubt
+METER_LAGS = 32  # beats apart compared when finding the beats per bar
+METER_CLEAR, METER_MARGIN = 0.03, 0.03  # another meter than 4: its bars repeat this clearly, and this much more
+HALF_BAR = 0.55  # 3 against 6: lag 3 repeating less than this much of lag 6 is a 6/8 counted in eighths
 
 
 def _bands():
@@ -605,8 +608,8 @@ def _double_time(beats, mono, kick=None):
     return octave
 
 
-def _chords(mono, beats):
-    """How much the harmony changes at each beat."""
+def _chroma(mono, beats, low=60, high=2000):
+    """The strength of each of the 12 notes from one beat to the next, each row of length 1."""
     chroma = []
     for a, b in zip(beats, np.append(beats[1:], beats[-1] + 0.5)):
         piece = mono[max(0, int(a * RATE)):int(b * RATE)]
@@ -615,12 +618,66 @@ def _chords(mono, beats):
             continue
         size = np.abs(np.fft.rfft(piece * np.hanning(len(piece)), 32768 if len(piece) < 32768 else None))
         freqs = np.arange(len(size)) * RATE / (2 * (len(size) - 1))
-        use = (freqs > 60) & (freqs < 2000)
+        use = (freqs > low) & (freqs < high)
         note = np.round(12 * np.log2(freqs[use] / 440)).astype(int) % 12
         row = np.bincount(note, size[use], 12)
         chroma.append(row / (np.linalg.norm(row) + 1e-9))
-    chroma = np.array(chroma)
+    return np.array(chroma)
+
+
+def _chords(mono, beats):
+    """How much the harmony changes at each beat."""
+    chroma = _chroma(mono, beats)
     return 1 - (chroma * np.roll(chroma, 1, axis=0)).sum(1)
+
+
+def _meter_parts(beats, drums, bass, rest):
+    """What repeats from bar to bar, one row per beat: the drums (kick, snare, cymbals) at four points
+    of the beat, the bass notes, and the chords."""
+    bands = np.stack([drums[:, :4].sum(1), drums[:, 4:14].sum(1), drums[:, 14:].sum(1)], 1)
+    step = np.diff(np.append(beats, beats[-1] + np.median(np.diff(beats))))
+    points = beats[:, None] + step[:, None] * np.arange(4) / 4
+    pattern = np.array([np.concatenate([bands[max(0, int(t * FPS) - 2):int(t * FPS) + 3].max(0)
+                                        if int(t * FPS) < len(bands) else np.zeros(3) for t in row])
+                        for row in points])
+    return [pattern, _chroma(bass, beats, 30, 300), _chroma(rest, beats)]
+
+
+def _meter_scores(parts, most=METER_LAGS):
+    """For 2 to 7 beats a bar: how much more alike the beats are a whole number of bars apart than one
+    beat nearer or further. Songs grow less alike with time anyway, so each lag is compared with the two
+    beside it."""
+    alike = np.zeros(most + 2)
+    for x in parts:
+        x = x - x.mean(0)
+        x = x / (np.linalg.norm(x, axis=1, keepdims=True) + 1e-9)
+        alike[1:] += [(x[:-k] * x[k:]).sum(1).mean() if k < len(x) else 0 for k in range(1, most + 2)]
+    alike /= len(parts)
+    bump = alike[1:-1] - (alike[:-2] + alike[2:]) / 2  # bump[k - 1] is lag k's
+    return {n: float(np.mean([bump[k - 1] for k in range(n, most + 1, n)])) for n in range(2, 8)}
+
+
+def _meter(scores):
+    """Beats per bar from _meter_scores: 4 unless another clearly wins. 2 and 4, 3 and 6 go together (every
+    other bar is alike as well): 6 only when its half bar does not repeat (6/8 counted in eighths)."""
+    family = {4: max(scores[2], scores[4]), 3: max(scores[3], scores[6]), 5: scores[5], 7: scores[7]}
+    best = max(family, key=family.get)
+    if best == 4 or family[best] < METER_CLEAR or family[best] < family[4] + METER_MARGIN:
+        return 4
+    if best == 3 and scores[3] < HALF_BAR * scores[6]:
+        return 6
+    return best
+
+
+def bar_line(stems, beats, per_bar):
+    """Which of the beats found before starts a bar of `per_bar` (the meter chosen by hand)."""
+    mono = {k: v.mean(0) if v.ndim == 2 else v for k, v in stems.items() if k != "kick"}
+    rest = sum(v for k, v in mono.items() if k != "drums")
+    drum_bands, rest_bands = _spectrum(mono["drums"]), _spectrum(rest)
+    reference = max(np.percentile(drum_bands.max(1), 99), np.percentile(rest_bands.max(1), 99), 1e-3)
+    kick = _flux(drum_bands, reference)[:, :4].sum(1)
+    bass = _flux(_spectrum(mono["bass"]), reference)[:, :8].sum(1)
+    return _bar_line(np.asarray(beats, float), per_bar, kick, bass, rest)
 
 
 def _bar_line(beats, per_bar, kick, bass, rest):
@@ -638,9 +695,10 @@ def _bar_line(beats, per_bar, kick, bass, rest):
     return int(np.argmax([score[p::per_bar].mean() for p in range(per_bar)]))
 
 
-def detect(stems, bpm=None, per_bar=4):
+def detect(stems, bpm=None, per_bar=None):
     """`stems` maps names to (2, samples) or (samples,): drums (the whole kit), bass, the rest, and the
-    kick on its own if it has been split off. Returns beats in seconds, or none.
+    kick on its own if it has been split off. Returns beats in seconds, or none, and the beats per bar:
+    as given, or found (_meter) from what repeats from bar to bar.
 
     A part may be played in double time over the song's main pulse (a punk part over a march, as in
     Welcome to the Black Parade): the beats are found once, and the parts where the kick and snare take
@@ -651,13 +709,13 @@ def detect(stems, bpm=None, per_bar=4):
     if bpm is None and len(found["beats"]) > 64:
         octave = _double_time(np.array(found["beats"]), mono, kick)
         if octave is not None:
-            found = _detect(mono, bpm, per_bar, octave, found["beats"][found["downbeat"]])
+            found = _detect(mono, bpm, found["per_bar"], octave, found["beats"][found["downbeat"]])
     return found
 
 
 def _detect(mono, bpm, per_bar, octave=None, bar_one=None):
     seconds = len(mono["drums"]) / RATE
-    empty = {"beats": [], "downbeat": 0, "per_bar": per_bar, "sure": False}
+    empty = {"beats": [], "downbeat": 0, "per_bar": per_bar or 4, "sure": False}
     rest = sum(v for k, v in mono.items() if k != "drums")
     # The instruments besides drums and bass, without the voice: singing seldom marks the beat, and blurs
     # a piano's (Welcome to the Black Parade's opening).
@@ -739,6 +797,9 @@ def _detect(mono, bpm, per_bar, octave=None, bar_one=None):
     beats = beats[np.concatenate([[True], np.diff(beats) > 0.1])]
     kick = drums[:, :4].sum(1)
     bass = bass_flux[:, :8].sum(1)
+    if per_bar is None:
+        enough = len(beats) > 2 * METER_LAGS
+        per_bar = _meter(_meter_scores(_meter_parts(beats, drums, mono["bass"], rest))) if enough else 4
     downbeat = _bar_line(beats, per_bar, kick, bass, rest)  # the drums and bass decide the bar line
     if bar_one is not None:  # found again in double time: a bar still starts where it did
         downbeat = int(np.argmin(np.abs(beats - bar_one))) % per_bar
