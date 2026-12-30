@@ -47,7 +47,7 @@ pub fn run(file: Option<String>) -> Result<(), String> {
     let player = engine::Player::new();
     player.silence();
     player.load(&files, &beats, view["downbeat"].as_i64().unwrap_or(0) as i32,
-                view["per_bar"].as_i64().unwrap_or(4) as i32, 100, 0)?;
+                view["per_bar"].as_i64().unwrap_or(4) as i32, 100, 0, &[], None)?;
     player.play();
     std::thread::sleep(Duration::from_millis(1500));
     let status = player.status();

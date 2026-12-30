@@ -31,6 +31,8 @@ fn main() {
         .manage(engine::Player::new())
         .invoke_handler(tauri::generate_handler![
             helper::ask,
+            helper::save_take,
+            helper::voice_bytes,
             engine::load,
             engine::play,
             engine::pause,

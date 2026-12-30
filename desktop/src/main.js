@@ -29,6 +29,13 @@ let wanted = { speed: 100, key: 0 };   // and the ones asked for, being prepared
 let practiceFiles = null;              // their files, when not the song's own
 let practiceTimer = null, practiceGoal = 0;
 let busy = false;
+let loop = null;          // the section looped: [start, end] in seconds
+let voiceOn = false;      // cues announced a bar ahead
+const voices = {};        // a cue's voice file, by its name (spoken) or its take (recorded)
+let tempoPoint = null;    // a new tempo being set by hand: { bar, t, bpm, until }
+let previewTimer = null;
+let taps = [], tapTimer = null;
+let recorder = null, recordingCue = null;
 
 // ---- words, in English and Indonesian, as the Mac app has them
 const WORDS = {
@@ -64,13 +71,31 @@ const WORDS = {
   "practice.normal": ["Kembali normal", "Back to normal"],
   "chords.now": ["Sekarang", "Now"],
   "chords.next": ["Berikutnya", "Next"],
+  "cue.add": ["Tambah", "Add"],
+  "cue.loop": ["Ulangi", "Loop"],
+  "cue.voice": ["Suara", "Voice"],
+  "tempo.to": ["sampai bar", "to bar"],
+  "fix.beat": ["Perbaiki ketukan", "Fix the beat"],
+  "fix.unsure": ["Ketukan lagu ini kurang jelas, jadi kliknya mungkin meleset.", "This song's beat is hard to hear, so the click may be off."],
+  "fix.half": ["½ tempo", "Half tempo"],
+  "fix.double": ["2× tempo", "Double tempo"],
+  "fix.halfHere": ["½ di bagian ini", "½ here"],
+  "fix.doubleHere": ["2× di bagian ini", "2× here"],
+  "fix.bars": ["Bar", "Bars"],
+  "fix.set": ["Atur tempo", "Set tempo"],
+  "fix.even": ["Ratakan", "Even out"],
+  "fix.section": ["Bagian di playhead", "Section at playhead"],
+  "fix.undo": ["Urungkan", "Undo"],
+  "fix.one": ["Ini ketukan 1", "This is beat 1"],
+  "fix.tap": ["Ketuk tempo", "Tap tempo"],
+  "fix.perBar": ["Ketukan per bar", "Beats per bar"],
   "fix.chords": ["Perbaiki akor", "Fix the chords"],
   "fix.here": ["Akor di posisi ini", "Chord at this point"],
   "fix.new": ["Mulai akor baru di sini", "Start a new chord here"],
   "fix.remove": ["Hapus akor ini", "Remove this chord"],
   "fix.detect": ["Deteksi ulang", "Detect again"],
-  "shortcuts": ["Pintasan: Spasi putar, Enter kembali ke awal, M klik, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan. Klik trek atau akor untuk pindah ke sana; seret untuk menggeser saat diperbesar.",
-                "Shortcuts: Space plays, Enter goes back to the start, M toggles the click, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid. Click a track or a chord to go there; drag to move along when zoomed in."],
+  "shortcuts": ["Pintasan: Spasi putar, Enter kembali ke awal, C tambah cue, 1–9 lompat ke cue, L ulangi bagian, M klik, V suara cue, T ketuk tempo, [ dan ] ubah tempo, = dan - perbesar atau perkecil, 0 seluruh lagu, G garis ketukan, R tambah cue dan rekam suaranya, Alt-klik trek metronom untuk tempo baru dari bar itu. Klik trek atau akor untuk pindah ke sana; seret untuk menggeser saat diperbesar.",
+                "Shortcuts: Space plays, Enter goes back to the start, C adds a cue, 1–9 jump to a cue, L loops the section, M toggles the click, V toggles the cue voice, T taps the tempo, [ and ] change speed, = and - zoom in and out, 0 shows the whole song, G toggles the grid, R adds a cue and records its voice, Alt-click the metronome track for a new tempo from that bar. Click a track or a chord to go there; drag to move along when zoomed in."],
 };
 const t = (id, en) => (lang === "id" ? id : en);
 const word = (key) => t(...WORDS[key]);
@@ -333,10 +358,34 @@ async function cancel() {
 
 // ---- opening a song
 const files = () => practiceFiles ?? STEMS.map((stem) => ((stem === "kick" && !song.kick) || (stem === "lead" && !song.lead)) ? "" : `${song.folder}/${stem}.wav`);
-const load = () => invoke("load", { files: files(), beats: line?.beats ?? [], downbeat: line?.downbeat ?? 0,
-                                    perBar: line?.per_bar ?? 4, speed: practice.speed, family });
+function load() {
+  const shownLine = shown();
+  const cues = (line?.cues ?? []).map((cue) => ({ t: cue.t, voice: voices[voiceKey(cue)] ?? "" })).filter((c) => c.voice);
+  return invoke("load", { files: files(), beats: shownLine?.beats ?? [], downbeat: shownLine?.downbeat ?? 0,
+                          perBar: shownLine?.per_bar ?? 4, speed: practice.speed, family, cues, looped: loop });
+}
+
+// ---- cues' voices: a recorded take in the song's folder, or the name spoken (the Mac app's loadVoices)
+const voiceKey = (cue) => (cue.voice ? `take|${cue.voice}` : `${lang}|${cue.name}`);
+
+async function loadVoices() {
+  const name = song?.song;
+  for (const cue of line?.cues ?? []) {
+    if (voices[voiceKey(cue)]) continue;
+    if (cue.voice) voices[voiceKey(cue)] = `${song.folder}/.ssz-voices/${cue.voice}`;
+    else {
+      const file = await ask("voice", { text: cue.name, lang }).catch(() => null);
+      if (file) voices[`${lang}|${cue.name}`] = file;
+    }
+    if (song?.song !== name) return;
+  }
+  await load();
+}
 
 function resetPractice() {
+  loop = null;
+  tempoPoint = null;
+  if (recorder) stopRecording(true);
   clearTimeout(practiceTimer);
   practiceGoal += 1;
   practice = { speed: 100, key: 0 };
@@ -357,6 +406,7 @@ async function openSong(name) {
     $("note").hidden = true;
     enterMixer();
     loadWave(name);
+    loadVoices();
   } catch (code) {
     problem(message(code));
     home();
@@ -381,6 +431,10 @@ function enterMixer() {
   keyView();
   practiceView();
   chordView();
+  cueControls();
+  cueView();
+  fixBeatView();
+  tempoView();
   applyLevels();
   requestAnimationFrame(redraw);
 }
@@ -420,7 +474,7 @@ const heard = (i) => (soloed.size ? soloed.has(i) : !muted.has(i));
 function applyLevels() {
   for (let i = 0; i < 8; i++) invoke("mix", { source: i, level: levels[i], on: heard(i) });
   invoke("mix", { source: CLICK, level: levels[CLICK], on: clickOn });
-  invoke("mix", { source: CUE, level: levels[CUE], on: false }); // the cue voice comes with cues
+  invoke("mix", { source: CUE, level: levels[CUE], on: voiceOn });
   for (const track of document.querySelectorAll(".track.stem")) {
     const i = Number(track.dataset.stem);
     track.classList.toggle("off", !heard(i));
@@ -507,7 +561,10 @@ function seekable(content) {
     content.onpointerup = (up) => {
       content.onpointermove = content.onpointerup = null;
       content.style.cursor = "";
-      if (!dragged) seek(timeOf(up.clientX - box.left, box.width));
+      if (dragged) return;
+      const time = timeOf(up.clientX - box.left, box.width);
+      if (up.altKey && content.closest(".track.tempo")) makeTempoPoint(time);
+      else seek(time);
     };
   });
 }
@@ -549,6 +606,7 @@ function redraw() {
   drawGrid();
   drawNotReady();
   rail();
+  tempoView();
   playhead();
 }
 
@@ -584,6 +642,7 @@ function drawWaves() {
 
 // The beats inside the view, thinned out so lines stay at least `spacing` apart (the Mac app's gridMarks).
 function gridMarks(w, spacing) {
+  const line = shown();
   const beats = line?.beats ?? [];
   if (beats.length < 2 || w <= 0) return [];
   const perBar = Math.max(1, line.per_bar);
@@ -629,7 +688,7 @@ function drawRuler() {
   g.textBaseline = "bottom";
   g.fillStyle = muted;
   let lastTempo = -Infinity;
-  for (const mark of line?.tempos ?? []) {
+  for (const mark of shown()?.tempos ?? []) {
     const x = xOf(mark.t, w);
     if (x < -40 || x >= w || x - lastTempo < 44) continue;
     g.fillText(`♩${Math.round(mark.bpm)}`, Math.max(0, x) + 3, h - 2);
@@ -686,9 +745,16 @@ function rail() {
     flag.className = (cue.t < viewStart ? "cont" : "") + (k === now ? " now" : "");
     flag.style.left = `${left}px`;
     flag.style.width = `${Math.max(2, right - left)}px`;
-    flag.onclick = () => seek(cue.t - EDGE);
+    flag.onclick = () => jump(k);
     return [flag];
   }));
+  const bar = $("loopBar");
+  bar.hidden = !loop || loop[1] <= viewStart || loop[0] >= viewStart + span();
+  if (loop && !bar.hidden) {
+    const left = Math.max(0, xOf(loop[0], w));
+    bar.style.left = `${left}px`;
+    bar.style.width = `${Math.min(w, xOf(loop[1], w)) - left}px`;
+  }
 }
 
 function cueAt(time) {
@@ -753,7 +819,7 @@ async function tick() {
     const now = cueAt(state.position);
     if (now !== tick.cue) { tick.cue = now; rail(); }
     const beat = beatAt(state.position), chord = chordAt(state.position);
-    if (beat !== tick.beat || chord !== tick.chord) { tick.beat = beat; tick.chord = chord; chordView(); }
+    if (beat !== tick.beat || chord !== tick.chord) { tick.beat = beat; tick.chord = chord; chordView(); byHand(); }
   }
   requestAnimationFrame(tick);
 }
@@ -780,7 +846,7 @@ function want(speed = wanted.speed, key = wanted.key) {
           family += 1; // other audio: a short crossfade, not a cut
           await load();
           note(t("Tempo dan nada siap.", "The new speed and key are ready."));
-          keyView(); practiceView(); chordView(); controls(); redraw();
+          keyView(); practiceView(); chordView(); fixBeatView(); controls(); redraw();
           return;
         }
         note(`${t("Menyiapkan tempo dan nada… ", "Preparing the new speed and key… ")}${Math.round(reply.progress * 100)}%`);
@@ -801,7 +867,7 @@ function note(text) {
 }
 
 function practiceView() {
-  $("practice").hidden = $("fixChord").hidden = preview;
+  $("practice").hidden = $("fixChord").hidden = $("fixBeat").hidden = preview;
   $("chords").hidden = preview;
   $("speedText").textContent = `${wanted.speed}%`;
   $("slower").disabled = wanted.speed <= 50;
@@ -829,8 +895,9 @@ async function edit(action, params = {}) {
     const view = await ask("edit", { song: song.song, action, key: practice.key, at: state.position, ...params });
     if (!song) return;
     line = view;
-    await load();
-    keyView(); practiceView(); chordView(); controls(); redraw();
+    if (loop) loop = section(state.position);
+    await loadVoices();
+    keyView(); practiceView(); chordView(); cueView(); fixBeatView(); controls(); redraw();
     if (slow) note(view.beats?.length ? "" : t("Ketukan tidak ditemukan.", "No beat found."));
   } catch (code) {
     note(message(code));
@@ -946,6 +1013,436 @@ function setChord() {
   edit("set_chord", { root: root < 0 ? null : root, kind: $("chordKind").value });
 }
 
+// ---- cues: add, record, loop and voice (the Mac app's CueControls), and the list of them (CueListView)
+function cueControls() {
+  const off = preview || !song;
+  for (const id of ["addCue", "recCue", "loopOn", "voiceOn"]) $(id).disabled = off;
+  $("recCue").textContent = recordingCue === null ? t("Rekam", "Rec") : "Stop";
+  $("recCue").classList.toggle("on", recordingCue !== null);
+  $("recCue").title = t("Tambah cue di sini dan rekam suaranya (R)", "Add a cue here and record its voice (R)");
+  $("loopOn").classList.toggle("on", !!loop);
+  $("voiceOn").classList.toggle("on", voiceOn);
+}
+
+function addCue() { edit("add_cue", { word: t("Bagian", "Section") }); }
+
+// From one cue to the next; before the first cue counts as a section too.
+function section(time) {
+  if (!song) return null;
+  const edges = [0, ...(line?.cues ?? []).map((c) => Math.max(0, c.t - EDGE)), song.seconds];
+  let k = 0;
+  while (k < edges.length - 2 && edges[k + 1] <= time + 0.001) k++;
+  return edges[k + 1] - edges[k] > 0.25 ? [edges[k], edges[k + 1]] : null;
+}
+
+function toggleLoop() {
+  if (preview || !song) return;
+  loop = loop ? null : section(state.position);
+  cueControls(); rail(); load();
+}
+
+function toggleVoice() {
+  if (preview || !song) return;
+  voiceOn = !voiceOn;
+  cueControls(); applyLevels();
+}
+
+function jump(k) {
+  const cue = line?.cues?.[k];
+  if (!cue) return;
+  const time = Math.max(0, cue.t - EDGE);
+  if (loop) { loop = section(time); load(); rail(); }
+  seek(time);
+}
+
+const precise = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, "0")}`;
+function parseClock(text) {
+  const match = text.trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  return match ? Number(match[1] ?? 0) * 60 + Number(match[2]) : null;
+}
+
+function moveCue(k, time) {
+  if (!song || !line?.cues?.[k]) return;
+  edit("move_cue", { index: k, t: Math.min(Math.max(0, time), song.seconds) });
+}
+
+function stepCue(k, step) {
+  const beats = line?.beats ?? [], time = line.cues[k].t;
+  const lower = (v) => { let lo = 0, hi = beats.length; while (lo < hi) { const m = (lo + hi) >> 1; if (beats[m] < v) lo = m + 1; else hi = m; } return lo; };
+  const beat = step > 0 ? lower(time + 0.02) : lower(time - 0.02) - 1;
+  if (beat >= 0 && beat < beats.length) moveCue(k, beats[beat]);
+}
+
+function cueView() {
+  const cues = preview ? [] : line?.cues ?? [];
+  $("cueList").hidden = !cues.length;
+  const busyRecording = recordingCue !== null;
+  $("cueRows").replaceChildren(...cues.map((cue, k) => {
+    const row = document.createElement("div");
+    row.className = "cue";
+    const recorded = !!cue.voice, recording = recordingCue === k;
+    row.innerHTML = `<span class="index"></span><input class="cname"><input class="ctime" title="m:ss.mmm">
+      <span class="group"><button class="prev" aria-label="&lsaquo;">‹</button><button class="next" aria-label="&rsaquo;">›</button><button class="here"></button></span>
+      <span class="group"><button class="rec"></button><button class="hear" aria-label="▶">▶</button>${recorded ? '<button class="spoken">↶</button>' : ""}</span>
+      <button class="delete"></button>`;
+    row.querySelector(".index").textContent = k + 1;
+    const nameField = row.querySelector(".cname"), timeField = row.querySelector(".ctime");
+    nameField.value = cue.name;
+    timeField.value = precise(cue.t);
+    const done = (field, save) => {
+      field.onkeydown = (e) => { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); field.blur(); } };
+      field.onblur = save;
+    };
+    done(nameField, () => nameField.value !== cue.name && edit("rename_cue", { index: k, name: nameField.value }));
+    done(timeField, () => {
+      const time = parseClock(timeField.value);
+      if (time !== null && Math.abs(time - cue.t) >= 0.0005) moveCue(k, time);
+      else timeField.value = precise(cue.t);
+    });
+    const buttons = {
+      prev: [() => stepCue(k, -1), t("Ke ketukan sebelumnya", "To the previous beat")],
+      next: [() => stepCue(k, 1), t("Ke ketukan berikutnya", "To the next beat")],
+      here: [() => moveCue(k, state.position + EDGE), t("Pindahkan cue ke posisi pemutaran", "Move the cue to the playhead"), t("Di sini", "Here")],
+      rec: [() => record(k), t("Rekam suara pengumuman cue ini, maksimal 6 detik", "Record this cue's announcement, up to 6 seconds"),
+            recording ? "■ Stop" : recorded ? t("Rekam ulang", "Re-record") : t("Rekam suara", "Record voice")],
+      hear: [() => hearVoice(k), t("Dengarkan suara cue", "Hear the cue's voice")],
+      spoken: [() => setVoice(k, ""), t("Pakai nama yang diucapkan lagi", "Go back to the spoken name")],
+      delete: [() => edit("remove_cue", { index: k }), "", t("Hapus", "Delete")],
+    };
+    for (const [cls, [act, help, text]] of Object.entries(buttons)) {
+      const b = row.querySelector(`.${cls}`);
+      if (!b) continue;
+      b.onclick = act;
+      if (help) b.title = help;
+      if (text) b.textContent = text;
+      b.disabled = busyRecording && !(cls === "rec" && recording);
+    }
+    row.querySelector(".rec").classList.toggle("recording", recording);
+    return row;
+  }));
+}
+
+// A cue's voice from the microphone, at most six seconds, as a WAV the helper takes in.
+async function addCueAndRecord() {
+  if (recordingCue !== null) return stopRecording();
+  if (!song || preview) return;
+  const at = state.position;
+  try {
+    const view = await ask("edit", { song: song.song, action: "add_cue", key: practice.key, at, word: t("Bagian", "Section") });
+    line = view;
+    loadVoices(); cueView(); rail();
+    // add_cue may have snapped to a beat, so take the cue nearest the playhead.
+    let nearest = 0;
+    view.cues.forEach((c, k) => { if (Math.abs(c.t - at) < Math.abs(view.cues[nearest].t - at)) nearest = k; });
+    if (view.cues.length) record(nearest);
+  } catch (code) {
+    note(message(code));
+  }
+}
+
+async function record(k) {
+  if (recordingCue !== null) return stopRecording();
+  if (!song || preview || !line?.cues?.[k]) return;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch {
+    return problem(t("Mikrofon tidak bisa dibuka. Izinkan StemSplitterZ memakai mikrofon di pengaturan privasi.",
+                     "The microphone couldn't be opened. Allow StemSplitterZ to use it in the privacy settings."));
+  }
+  invoke("pause"); // the music must not end up in the take
+  const context = new AudioContext({ sampleRate: 44100 });
+  const source = context.createMediaStreamSource(stream);
+  const node = context.createScriptProcessor(4096, 1, 1);
+  const parts = [];
+  node.onaudioprocess = (e) => parts.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  source.connect(node);
+  node.connect(context.destination);
+  recorder = { stream, context, source, node, parts, cue: k, timer: setTimeout(() => stopRecording(), 6000) };
+  recordingCue = k;
+  cueControls(); cueView();
+}
+
+async function stopRecording(discard = false) {
+  const r = recorder;
+  if (!r) return;
+  recorder = null;
+  recordingCue = null;
+  clearTimeout(r.timer);
+  r.node.disconnect();
+  r.source.disconnect();
+  r.stream.getTracks().forEach((track) => track.stop());
+  await r.context.close();
+  cueControls(); cueView();
+  if (discard) return;
+  const total = Math.min(r.parts.reduce((n, p) => n + p.length, 0), 6 * r.context.sampleRate);
+  const samples = new Float32Array(total);
+  let at = 0;
+  for (const part of r.parts) { if (at >= total) break; samples.set(part.subarray(0, total - at), at); at += part.length; }
+  try {
+    const path = await invoke("save_take", { wav: Array.from(wavBytes(samples, r.context.sampleRate)) });
+    setVoice(r.cue, path);
+  } catch {
+    problem(t("Rekaman gagal. Coba lagi.", "The recording failed. Try again."));
+  }
+}
+
+function wavBytes(samples, rate) {
+  const bytes = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const text = (at, s) => [...s].forEach((c, k) => bytes.setUint8(at + k, c.charCodeAt(0)));
+  text(0, "RIFF"); bytes.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVE");
+  text(12, "fmt "); bytes.setUint32(16, 16, true); bytes.setUint16(20, 1, true); bytes.setUint16(22, 1, true);
+  bytes.setUint32(24, rate, true); bytes.setUint32(28, rate * 2, true); bytes.setUint16(32, 2, true); bytes.setUint16(34, 16, true);
+  text(36, "data"); bytes.setUint32(40, samples.length * 2, true);
+  samples.forEach((v, k) => bytes.setInt16(44 + k * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
+  return new Uint8Array(bytes.buffer);
+}
+
+async function setVoice(k, path) {
+  if (!song) return;
+  try {
+    line = await ask("cue_voice", { song: song.song, index: k, path, key: practice.key });
+    await loadVoices();
+    cueView();
+  } catch (code) {
+    problem(code === "empty" ? t("Tidak ada suara yang terekam. Coba lagi lebih dekat ke mikrofon.", "Nothing was heard. Try again closer to the microphone.")
+                             : message(code));
+  }
+}
+
+async function hearVoice(k) {
+  const cue = line?.cues?.[k];
+  const file = cue && voices[voiceKey(cue)];
+  if (!file) return;
+  try {
+    const bytes = await invoke("voice_bytes", { path: file });
+    const audio = new Audio(URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "audio/wav" })));
+    audio.onended = () => URL.revokeObjectURL(audio.src);
+    audio.play();
+  } catch (code) {
+    problem(message(code));
+  }
+}
+
+// ---- fix the beat (the Mac app's FixBeatView and TempoByHand)
+function fixBeatView() {
+  if (!line) return;
+  const own = Math.round(line.bpm ?? 0);
+  $("beatTempo").textContent = !line.bpm ? "" : practice.speed === 100 ? `${own} BPM`
+    : `${Math.round((line.bpm * practice.speed) / 100)} BPM (${own} × ${practice.speed}%)`;
+  const none = !line.beats?.length;
+  $("unsure").hidden = line.sure && !none;
+  $("half").disabled = (line.bpm ?? 0) < 50;
+  $("double").disabled = (line.bpm ?? 0) > 170 || none;
+  for (const id of ["halfHere", "doubleHere", "beatOne", "hbFrom", "hbTo", "hbBpm", "setTempo", "evenOut", "atPlayhead"]) $(id).disabled = none;
+  $("undoBeats").disabled = !line.undo;
+  $("detectBeats").disabled = busy;
+  if (document.activeElement !== $("perBar")) $("perBar").value = String(line.per_bar ?? 4);
+  $("halfHere").title = t("Setengahkan tempo bagian ini saja", "Halve the tempo of this section only");
+  $("doubleHere").title = t("Gandakan tempo bagian ini saja", "Double the tempo of this section only");
+  $("setTempo").title = t("Bar-bar ini pada tempo ini; bar sesudahnya tetap di tempatnya", "These bars at this tempo; the bars after them stay where they are");
+  $("evenOut").title = t("Bar-bar ini pada satu tempo yang rata, sesuai musiknya", "These bars at one even tempo, as the music has it");
+  byHand();
+}
+
+const lastBar = () => Math.max(1, Math.floor(((line?.beats?.length ?? 1) - 1 - (line?.downbeat ?? 0)) / Math.max(1, line?.per_bar ?? 4)) + 1);
+
+function barTime(bar) {
+  const beats = line?.beats ?? [];
+  const k = (line?.downbeat ?? 0) + (bar - 1) * Math.max(1, line?.per_bar ?? 4);
+  return beats.length ? beats[Math.min(Math.max(0, k), beats.length - 1)] : 0;
+}
+
+function barNear(time, last = lastBar()) {
+  if ((line?.beats?.length ?? 0) <= (line?.per_bar ?? 4)) return null;
+  let best = 1;
+  for (let bar = 1; bar <= last; bar++) if (Math.abs(barTime(bar) - time) < Math.abs(barTime(best) - time)) best = bar;
+  return best;
+}
+
+// The stretch of steady tempo around `time`, as the ruler marks it.
+function tempoStretch(time) {
+  const tempos = line?.tempos ?? [];
+  if (!line?.beats?.length || !tempos.length) return null;
+  let k = 0;
+  tempos.forEach((m, i) => { if (m.t <= time + 0.05) k = i; });
+  const mark = tempos[k];
+  const to = k + 1 < tempos.length ? tempos[k + 1].bar - 1 : lastBar();
+  return { from: mark.bar, to: Math.max(mark.bar, to), bpm: Math.round(mark.bpm) };
+}
+
+const shownStretch = () => (tempoPoint ? { from: tempoPoint.bar, to: tempoPoint.until, bpm: tempoPoint.bpm }
+                                       : tempoStretch(state.position + EDGE) ?? { from: 1, to: 1, bpm: 120 });
+
+// The tempo Set tempo gives bars `from` to `to` for `bpm`: the whole bars nearest it fill the time the band takes.
+function fittedTempo(from, to, bpm) {
+  const beats = line?.beats ?? [], perBar = Math.max(1, line?.per_bar ?? 4);
+  const a = (line?.downbeat ?? 0) + (Math.min(from, to) - 1) * perBar, b = (line?.downbeat ?? 0) + Math.max(from, to) * perBar;
+  if (bpm < 20 || bpm > 400 || a < 0 || a >= beats.length - 1 || b >= beats.length) return null;
+  const length = beats[b] - beats[a];
+  const bars = Math.max(1, Math.round((length * bpm) / 60 / perBar));
+  return (60 * bars * perBar) / length;
+}
+
+function fitNote(el, from, to, bpm) {
+  const fitted = fittedTempo(from, to, bpm);
+  const shows = fitted !== null && Math.round(fitted) !== bpm;
+  el.textContent = shows ? t(`→ jadi ♩${Math.round(fitted)}`, `→ fits as ♩${Math.round(fitted)}`) : "";
+  el.title = shows ? t(`Band memainkan bar-bar ini pada ♩${fitted.toFixed(1)}; grid tetap mengikuti musik.`,
+                       `The band plays these bars at ♩${fitted.toFixed(1)}; the grid stays on the music.`) : "";
+}
+
+// The fields show the new tempo being edited, or else the stretch at the playhead, as it moves.
+function byHand() {
+  if (!line || $("fixBeat").hidden) return;
+  const s = shownStretch();
+  for (const [id, value] of [["hbFrom", s.from], ["hbTo", s.to], ["hbBpm", s.bpm]]) {
+    if (document.activeElement !== $(id)) $(id).value = String(value);
+  }
+  fitNote($("hbFit"), s.from, s.to, s.bpm);
+}
+
+function setTempoPoint(from, to, bpm) {
+  if (preview || (line?.beats?.length ?? 0) <= (line?.per_bar ?? 4)) return;
+  changeTempoPoint({ bar: from, t: barTime(Math.min(Math.max(1, from), lastBar())), bpm, until: to });
+}
+
+function makeTempoPoint(time) {
+  const bar = preview ? null : barNear(time);
+  if (bar === null) return;
+  const next = (line.tempos ?? []).find((m) => m.bar > bar)?.bar ?? lastBar() + 1;
+  const start = barTime(bar);
+  const mark = [...(line.tempos ?? [])].reverse().find((m) => m.t <= start + EDGE + 0.05) ?? line.tempos?.[0];
+  changeTempoPoint({ bar, t: start, bpm: Math.round(mark?.bpm ?? line.bpm), until: Math.max(bar, next - 1) });
+}
+
+// A new tempo shows the bars at it on the metronome track, the grid at it, and the click follows a moment later.
+function changeTempoPoint(point) {
+  tempoPoint = point;
+  tempoView();
+  byHand();
+  drawGrid(); drawRuler();
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(load, 250);
+}
+
+function removeTempoPoint() {
+  if (!tempoPoint) return;
+  for (const id of ["hbFrom", "hbTo", "hbBpm", "tpBpm", "tpUntil"]) if (document.activeElement === $(id)) $(id).blur();
+  changeTempoPoint(null);
+}
+
+function applyTempoPoint() {
+  const p = tempoPoint;
+  if (!p) return;
+  tempoPoint = null;
+  tempoView();
+  edit("set_tempo", { from_bar: p.bar, to_bar: Math.max(p.bar, p.until), bpm: p.bpm });
+}
+
+function setTempo() {
+  if (tempoPoint) return applyTempoPoint();
+  const s = shownStretch();
+  edit("set_tempo", { from_bar: s.from, to_bar: s.to, bpm: s.bpm });
+}
+
+// The beats and tempo marks to draw (and click): while a new tempo is being set, its bars at that tempo,
+// spaced as Set tempo spaces them (the Mac app's shownLine).
+function shown() {
+  const p = tempoPoint;
+  if (!p || !line || p.bpm < 20 || p.bpm > 400) return line;
+  const beats = line.beats, perBar = Math.max(1, line.per_bar);
+  const a = line.downbeat + (p.bar - 1) * perBar, b = line.downbeat + Math.max(p.bar, p.until) * perBar;
+  if (a < 0 || a >= beats.length - 1) return line;
+  const start = beats[a];
+  let fresh, gained = 0, bpm = p.bpm;
+  if (b < beats.length) {
+    const length = beats[b] - start;
+    const bars = Math.max(1, Math.round((length * bpm) / 60 / perBar));
+    fresh = Array.from({ length: bars * perBar }, (_, k) => start + (length * k) / (bars * perBar));
+    gained = bars - (b - a) / perBar;
+    bpm = (60 * bars * perBar) / length;
+    fresh.push(...beats.slice(b));
+  } else {
+    const pace = 60 / bpm;
+    fresh = Array.from({ length: Math.floor((beats[beats.length - 1] - start) / pace + 0.5) + 1 }, (_, k) => start + pace * k);
+  }
+  const tempos = [...line.tempos.filter((m) => m.bar < p.bar), { bar: p.bar, t: start, bpm: Math.round(bpm) },
+                  ...(b < beats.length ? line.tempos.filter((m) => m.bar > p.until).map((m) => ({ ...m, bar: m.bar + gained })) : [])];
+  return { ...line, beats: [...beats.slice(0, a), ...fresh], tempos };
+}
+
+// The new tempo's bars on the metronome track (drag an edge or the middle), and its numbers below (✓ sets, ✕ leaves).
+function tempoView() {
+  const p = tempoPoint;
+  $("tempoMark").hidden = $("tempoBar").hidden = !p || !song;
+  if (!p || !song) return;
+  const w = width();
+  const left = xOf(p.t, w), right = xOf(barTime(p.until + 1), w);
+  $("tempoMark").style.left = `${left}px`;
+  $("tempoMark").style.width = `${Math.max(12, right - left)}px`;
+  $("tempoFrom").textContent = t(`Dari bar ${p.bar}`, `From bar ${p.bar}`);
+  if (document.activeElement !== $("tpBpm")) $("tpBpm").value = String(p.bpm);
+  if (document.activeElement !== $("tpUntil")) $("tpUntil").value = String(p.until);
+  fitNote($("tpFit"), p.bar, p.until, p.bpm);
+  $("tpSet").title = t("Atur tempo bar-bar ini (Enter)", "Set the tempo of these bars (Enter)");
+  $("tpCancel").title = t("Batal (Esc)", "Cancel (Esc)");
+  const box = $("tempoBox"), room = $("tempoBar").querySelector(".place-bar").clientWidth;
+  box.style.left = `${Math.min(Math.max(0, left), Math.max(0, room - box.offsetWidth))}px`;
+}
+
+function dragTempoMark(down, change) {
+  down.stopPropagation();
+  down.preventDefault();
+  const start = { ...tempoPoint }, perPixel = span() / Math.max(width(), 1);
+  const move = (e) => change(start, (e.clientX - down.clientX) * perPixel);
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+}
+
+$("tempoMark").addEventListener("pointerdown", (down) => {
+  if (!tempoPoint) return;
+  const edge = down.target.closest(".edge");
+  if (edge?.classList.contains("start")) {
+    dragTempoMark(down, (start, moved) => {
+      const bar = barNear(start.t + moved);
+      if (bar !== null) changeTempoPoint({ ...tempoPoint, bar: Math.min(bar, tempoPoint.until), t: barTime(Math.min(bar, tempoPoint.until)) });
+    });
+  } else if (edge) {
+    dragTempoMark(down, (start, moved) => {
+      const bar = barNear(barTime(start.until + 1) + moved, lastBar() + 1);
+      if (bar !== null) changeTempoPoint({ ...tempoPoint, until: Math.max(tempoPoint.bar, bar - 1) });
+    });
+  } else {
+    dragTempoMark(down, (start, moved) => {
+      const bar = barNear(start.t + moved), length = start.until - start.bar;
+      if (bar === null) return;
+      const first = Math.min(bar, Math.max(1, lastBar() - length));
+      changeTempoPoint({ ...tempoPoint, bar: first, until: first + length, t: barTime(first) });
+    });
+  }
+});
+
+// Tap tempo: four taps or more along with the song, then the beats are found again at that tempo.
+function tapTempo() {
+  if (preview || !song) return;
+  const now = performance.now();
+  if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+  taps.push(now);
+  note(t(`Terus ketuk mengikuti lagu (${taps.length})`, `Keep tapping along (${taps.length})`));
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(() => {
+    const list = taps;
+    taps = [];
+    if (list.length < 4) return note("");
+    const gaps = list.slice(1).map((v, k) => v - list[k]).sort((x, y) => x - y);
+    // Tapped along to slowed music, so scale back to the song's own tempo.
+    const tempo = (60000 / gaps[Math.floor(gaps.length / 2)]) * (100 / practice.speed);
+    if (tempo >= 30 && tempo <= 300) edit("detect_beats", { bpm: tempo });
+  }, 1600);
+}
+
 // ---- the sidebar: the key and scale
 function keyView() {
   const scale = line?.scale;
@@ -1006,6 +1503,38 @@ $("lower").onclick = () => want(wanted.speed, wanted.key - 1);
 $("higher").onclick = () => want(wanted.speed, wanted.key + 1);
 $("normal").onclick = () => want(100, 0);
 $("chordRoot").onchange = setChord;
+$("addCue").onclick = addCue;
+$("recCue").onclick = addCueAndRecord;
+$("loopOn").onclick = toggleLoop;
+$("voiceOn").onclick = toggleVoice;
+$("cueLevel").oninput = () => { levels[CUE] = Number($("cueLevel").value); applyLevels(); };
+$("half").onclick = () => edit("half");
+$("double").onclick = () => edit("double");
+$("halfHere").onclick = () => edit("half_here");
+$("doubleHere").onclick = () => edit("double_here");
+$("beatOne").onclick = () => edit("beat_one");
+$("tap").onclick = tapTempo;
+$("perBar").onchange = () => edit("meter", { per_bar: Number($("perBar").value) });
+$("detectBeats").onclick = () => edit("detect_beats");
+$("setTempo").onclick = setTempo;
+$("evenOut").onclick = () => { const s = shownStretch(); removeTempoPoint(); edit("set_tempo", { from_bar: s.from, to_bar: s.to }); };
+$("atPlayhead").onclick = () => { tempoPoint = null; const s = shownStretch(); setTempoPoint(s.from, s.to, s.bpm); };
+$("undoBeats").onclick = () => edit("undo_beats");
+$("tpSet").onclick = applyTempoPoint;
+$("tpCancel").onclick = removeTempoPoint;
+// Numbers taken at each keystroke, while the cursor is in the field: Enter sets the tempo, Esc leaves it.
+for (const [id, which] of [["hbFrom", "from"], ["hbTo", "to"], ["hbBpm", "bpm"], ["tpBpm", "bpm"], ["tpUntil", "to"]]) {
+  $(id).addEventListener("input", () => {
+    const value = Number($(id).value.replace(/\D/g, ""));
+    if (!value) return;
+    const s = shownStretch();
+    setTempoPoint(which === "from" ? value : s.from, which === "to" ? value : s.to, which === "bpm" ? value : s.bpm);
+  });
+  $(id).addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $(id).blur(); setTempo(); }
+    if (e.key === "Escape") { e.preventDefault(); $(id).blur(); removeTempoPoint(); }
+  });
+}
 $("chordKind").onchange = setChord;
 $("newChord").onclick = () => edit("new_chord");
 $("removeChord").onclick = () => edit("remove_chord");
@@ -1015,10 +1544,14 @@ $("sidebarOn").onclick = () => { sidebarOn = !sidebarOn; $("sidebar").hidden = !
 seekable(document.querySelector(".track.tempo .content"));
 seekable(document.querySelector(".track.cues .content"));
 document.addEventListener("keydown", (e) => {
-  if (e.target.matches("input[type=url], input[type=text], select") || e.metaKey || e.altKey || e.ctrlKey) return;
+  if (e.target.matches("input:not([type=range]):not([type=checkbox]), select") || e.metaKey || e.altKey || e.ctrlKey || e.repeat) return;
   if (!song || $("mixer").hidden) return;
+  if (preview && e.key !== " " && e.key !== "Enter") return;
+  if (e.key === "Escape" && tempoPoint) { e.preventDefault(); return removeTempoPoint(); }
+  if (e.key >= "1" && e.key <= "9") { e.preventDefault(); return jump(Number(e.key) - 1); }
   const keys = {
     " ": togglePlay, Enter: () => seek(0), m: () => $("clickOn").disabled || $("clickOn").click(),
+    c: addCue, r: addCueAndRecord, l: toggleLoop, v: toggleVoice, t: tapTempo,
     "[": () => want(wanted.speed - 5), "]": () => want(wanted.speed + 5),
     "=": () => zoomTo(zoom * 2), "+": () => zoomTo(zoom * 2), "-": () => zoomTo(zoom * 0.5), "0": fit,
     g: () => { gridOn = !gridOn; $("gridOn").checked = gridOn; drawGrid(); },

@@ -1,5 +1,5 @@
 //! The playback engine, the Mac app's C (Sources/CStemSplitterZAudio, built by build.rs), as Player.swift uses it.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::Mutex;
 use tauri::State;
@@ -11,6 +11,8 @@ extern "C" {
     fn ssz_song_stem(song: *mut c_void, index: i32, path: *const c_char) -> i32;
     fn ssz_song_beats(song: *mut c_void, beats: *const f64, count: i32, downbeat: i32, per_bar: i32);
     fn ssz_song_family(song: *mut c_void, family: i32);
+    fn ssz_song_cue(song: *mut c_void, time: f64, spoken_wav: *const c_char) -> i32;
+    fn ssz_song_loop(song: *mut c_void, start: f64, end: f64);
     fn ssz_use_song(engine: *mut c_void, song: *mut c_void);
     fn ssz_play(engine: *mut c_void, count_in: i32);
     fn ssz_pause(engine: *mut c_void);
@@ -54,16 +56,26 @@ fn text(c: *const c_char) -> String {
     if c.is_null() { String::new() } else { unsafe { CStr::from_ptr(c) }.to_string_lossy().into_owned() }
 }
 
-/// A song for the engine: a WAV per stem in the engine's order ("" for one the song has not got), its beats.
+/// A cue the engine announces a bar ahead: when, and the WAV that says it.
+#[derive(Deserialize, Default)]
+pub struct Cue {
+    pub t: f64,
+    pub voice: String,
+}
+
+/// A song for the engine: a WAV per stem in the engine's order ("" for one the song has not got), its beats,
+/// its cues' voices, and the section looped (if one is).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn load(player: State<Player>, files: Vec<String>, beats: Vec<f64>, downbeat: i32, per_bar: i32, speed: i32,
-            family: i32) -> Result<(), String> {
-    player.load(&files, &beats, downbeat, per_bar, speed, family)
+            family: i32, cues: Option<Vec<Cue>>, looped: Option<[f64; 2]>) -> Result<(), String> {
+    player.load(&files, &beats, downbeat, per_bar, speed, family, &cues.unwrap_or_default(), looped)
 }
 
 impl Player {
-    pub fn load(&self, files: &[String], beats: &[f64], downbeat: i32, per_bar: i32, speed: i32, family: i32)
-                -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn load(&self, files: &[String], beats: &[f64], downbeat: i32, per_bar: i32, speed: i32, family: i32,
+                cues: &[Cue], looped: Option<[f64; 2]>) -> Result<(), String> {
     let engine = self.engine();
     unsafe {
         let song = ssz_song_new(speed);
@@ -76,6 +88,13 @@ impl Player {
             }
         }
         ssz_song_beats(song, beats.as_ptr(), beats.len() as i32, downbeat, per_bar.max(1));
+        for cue in cues.iter().filter(|c| !c.voice.is_empty()) {
+            let voice = CString::new(cue.voice.as_str()).map_err(|e| e.to_string())?;
+            ssz_song_cue(song, cue.t, voice.as_ptr()); // a voice that cannot be read leaves that cue silent
+        }
+        if let Some([start, end]) = looped {
+            ssz_song_loop(song, start, end);
+        }
         ssz_use_song(engine, song);
     }
     Ok(())

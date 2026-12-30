@@ -151,6 +151,40 @@ body.dropping .drop { outline: 3px solid var(--accent); outline-offset: -3px; }
 .scale dd { margin: 0; user-select: text; }
 .change { display: flex; align-items: center; gap: 8px; }
 .side { width: 100%; }
+.pair { display: flex; gap: 8px; }
+.pair button { flex: 1; padding: 4px 6px; }
+.byhand { display: flex; align-items: center; gap: 4px; }
+.num { width: 44px; font: inherit; color: var(--ink); background: var(--board); border: 1px solid var(--line);
+       border-bottom-color: var(--muted); border-radius: 4px; padding: 3px 6px; text-align: right; font-variant-numeric: tabular-nums; }
+.fit { color: #d97706; }
+.field { display: flex; align-items: center; gap: 8px; }
+.field select { margin-left: auto; }
+.switch.rec.on { --tint: #d13438; }
+
+/* The new tempo on the metronome track (Alt-click), and its numbers on a line of their own below it. */
+.tempomark { position: absolute; top: 2px; bottom: 2px; border: 1.5px solid var(--accent); border-radius: 4px; cursor: grab;
+             background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.tempomark .edge { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
+.tempomark .start { left: -4px; }
+.tempomark .end { right: -4px; }
+.tempobar { display: flex; height: 34px; border-top: 1px solid var(--line); }
+.tempobar .spacer { width: var(--controls); flex: none; }
+.place-bar { flex: 1; position: relative; min-width: 0; }
+.tempobar .box { position: absolute; top: 3px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.icon-small { min-height: 26px; padding: 0 8px; }
+.loopbar { position: absolute; bottom: 0; height: 5px; background: var(--accent); pointer-events: none; }
+
+/* The cues under the chords: each with its name, its time and its voice. */
+.cuelist { display: flex; flex-direction: column; gap: 8px; }
+.cuelist h2 { margin: 0; }
+.cue { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cue .index { width: 22px; text-align: right; font-variant-numeric: tabular-nums; }
+.cue .cname { width: 280px; }
+.cue .ctime { width: 92px; text-align: right; font-variant-numeric: tabular-nums; }
+.cue input { font: inherit; color: var(--ink); background: var(--board); border: 1px solid var(--line); border-bottom-color: var(--muted);
+             border-radius: 4px; padding: 4px 8px; }
+.cue .group { display: flex; gap: 4px; }
+.cue button.recording { color: #d13438; border-color: #d13438; }
 .stepper { display: flex; align-items: center; gap: 8px; }
 .stepper button { min-width: 32px; padding: 2px 8px; }
 .stepper .value { min-width: 48px; text-align: center; }

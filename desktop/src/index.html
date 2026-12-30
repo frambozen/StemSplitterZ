@@ -87,10 +87,17 @@
       <section id="board" class="board">
         <div class="track cues">
           <div class="controls">
-            <div class="line"><span class="name" data-t="cues"></span></div>
-            <p class="small muted" data-t="cues.later"></p>
+            <div class="line">
+              <span class="name" data-t="cues"></span>
+              <span class="grow"></span>
+              <button id="addCue" class="switch" data-t="cue.add"></button>
+              <button id="recCue" class="switch rec"></button>
+              <button id="loopOn" class="switch" data-t="cue.loop"></button>
+              <button id="voiceOn" class="switch" data-t="cue.voice"></button>
+            </div>
+            <input id="cueLevel" class="level" type="range" min="0" max="1.5" step="0.01" value="1">
           </div>
-          <div class="content"><div id="rail" class="rail"></div></div>
+          <div class="content"><div id="rail" class="rail"></div><div id="loopBar" class="loopbar" hidden></div></div>
         </div>
         <div class="track tempo">
           <div class="controls">
@@ -102,7 +109,22 @@
             </div>
             <input id="clickLevel" class="level" type="range" min="0" max="1.5" step="0.01" value="1">
           </div>
-          <div class="content"><canvas id="ruler"></canvas></div>
+          <div class="content"><canvas id="ruler"></canvas>
+            <div id="tempoMark" class="tempomark" hidden><i class="edge start"></i><i class="edge end"></i></div></div>
+        </div>
+        <div id="tempoBar" class="tempobar" hidden>
+          <div class="spacer"></div>
+          <div class="place-bar">
+            <div id="tempoBox" class="box">
+              <span id="tempoFrom" class="muted"></span><span class="muted">♩</span>
+              <input id="tpBpm" class="num" inputmode="numeric">
+              <span class="muted" data-t="tempo.to"></span>
+              <input id="tpUntil" class="num" inputmode="numeric">
+              <span id="tpFit" class="fit"></span>
+              <button id="tpSet" class="icon-small">✓</button>
+              <button id="tpCancel" class="icon-small">✕</button>
+            </div>
+          </div>
         </div>
         <div id="lanes"></div>
         <canvas id="grid" class="overlay"></canvas>
@@ -116,6 +138,11 @@
           <div class="hand next"><span class="muted" data-t="chords.next"></span><strong id="nextName"></strong><canvas id="nextShape" width="104" height="98"></canvas></div>
         </div>
         <div id="chart" class="chart"></div>
+      </section>
+
+      <section id="cueList" class="cuelist" hidden>
+        <h2 data-t="cues"></h2>
+        <div id="cueRows"></div>
       </section>
 
       <p class="small muted shortcuts" data-t="shortcuts"></p>
@@ -151,6 +178,24 @@
           <select id="keyRoot"></select>
           <select id="keyMode"><option value="major"></option><option value="minor">minor</option></select>
         </div>
+      </section>
+      <hr>
+      <section id="fixBeat">
+        <h2><span data-t="fix.beat"></span><span id="beatTempo" class="muted"></span></h2>
+        <p id="unsure" class="small muted" data-t="fix.unsure" hidden></p>
+        <div class="pair"><button id="half" data-t="fix.half"></button><button id="double" data-t="fix.double"></button></div>
+        <div class="pair"><button id="halfHere" data-t="fix.halfHere"></button><button id="doubleHere" data-t="fix.doubleHere"></button></div>
+        <div class="byhand">
+          <span data-t="fix.bars"></span><input id="hbFrom" class="num" inputmode="numeric"><span>–</span>
+          <input id="hbTo" class="num" inputmode="numeric"><span>♩</span><input id="hbBpm" class="num" inputmode="numeric">
+        </div>
+        <span id="hbFit" class="fit small"></span>
+        <div class="pair"><button id="setTempo" data-t="fix.set"></button><button id="evenOut" data-t="fix.even"></button></div>
+        <div class="pair"><button id="atPlayhead" data-t="fix.section"></button><button id="undoBeats" data-t="fix.undo"></button></div>
+        <div class="pair"><button id="beatOne" data-t="fix.one"></button><button id="tap" data-t="fix.tap"></button></div>
+        <label class="field"><span data-t="fix.perBar"></span>
+          <select id="perBar"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+        <button id="detectBeats" class="side" data-t="fix.detect"></button>
       </section>
       <hr>
       <section id="fixChord">

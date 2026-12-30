@@ -127,6 +127,27 @@ impl Helper {
     }
 }
 
+/// A cue's recorded voice, as the page recorded it (a WAV), kept in a file for the helper to take in.
+#[tauri::command]
+pub fn save_take(wav: Vec<u8>) -> Result<String, String> {
+    if wav.len() < 44 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return Err("not a WAV".into());
+    }
+    let path = std::env::temp_dir().join(format!("ssz-take-{}.wav", std::process::id() as u64 * 1_000_003
+        + std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)));
+    std::fs::write(&path, wav).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// A cue's voice, to hear it once: WAV files only.
+#[tauri::command]
+pub fn voice_bytes(path: String) -> Result<Vec<u8>, String> {
+    if !path.to_lowercase().ends_with(".wav") {
+        return Err("not a WAV".into());
+    }
+    std::fs::read(&path).map_err(|e| e.to_string())
+}
+
 /// The page's way to the helper: `ask(method, params)`, waited for off the main thread.
 #[tauri::command]
 pub async fn ask(helper: tauri::State<'_, Arc<Helper>>, method: String, params: Option<Value>) -> Result<Value, String> {
