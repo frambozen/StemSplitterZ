@@ -28,14 +28,18 @@ let zoom = 1, viewStart = 0;
 // ---- words, in English and Indonesian, as the Mac app has them
 const WORDS = {
   "start.title": ["Pisahkan lagu menjadi stem-stemnya", "Split a song into its stems"],
-  "start.what": ["Drum, bas, vokal, gitar, piano, dan lainnya, masing-masing dengan volumenya sendiri.",
-                 "Drums, bass, vocals, guitar, piano and the rest, each with its own volume."],
   "start.choose": ["Pilih lagu atau seret ke sini", "Choose a song or drop it here"],
-  "start.or": ["atau", "or"],
-  "start.split": ["Pisahkan", "Split"],
-  "start.url": ["Tempel URL YouTube", "Paste a YouTube URL"],
+  "start.url": ["Atau tempel URL YouTube", "Or paste a YouTube URL"],
+  "start.paste": ["Tempel URL di sini…", "Paste URL here…"],
+  "start.download": ["Unduh & pisahkan", "Download & Split"],
+  "start.sites": ["Mendukung YouTube dan situs lain yang didukung yt-dlp. Maksimal 10 menit.",
+                  "Supports YouTube and other sites supported by yt-dlp. Up to 10 minutes."],
+  "model": ["Model pemisah", "Splitting model"],
+  "model.standard": ["Standar (cepat)", "Standard (fast)"],
+  "model.best": ["Kualitas tinggi (BS-RoFormer SW)", "High quality (BS-RoFormer SW)"],
+  "choice.kick": ["Pisahkan kick dari drum", "Separate the kick from the drums"],
+  "choice.lead": ["Pisahkan gitar melodi dan ritem", "Separate lead and rhythm guitar"],
   "start.recent": ["Lagu yang sudah dipisahkan", "Songs you have split"],
-  "start.none": ["Belum ada lagu yang dipisahkan.", "No songs split yet."],
   "split.cancel": ["Batalkan", "Cancel"],
   "back": ["Semua lagu", "All songs"],
   "cues": ["Cue", "Cues"],
@@ -61,14 +65,13 @@ const name = (i) => [t("Drum", "Drums"), "Bass", t("Vokal", "Vocals"),
 function translate() {
   document.documentElement.lang = lang;
   for (const el of document.querySelectorAll("[data-t]")) el.textContent = word(el.dataset.t);
-  $("url").placeholder = word("start.url");
+  $("url").placeholder = word("start.paste");
   $("sidebarOn").textContent = t("Panel samping", "Sidebar");
   $("keyMode").options[0].textContent = t("mayor", "major");
-  if (hello) {
-    $("limits").textContent = t(
-      `${hello.extensions.join(", ").toUpperCase()}. Maksimal ${hello.max_minutes} menit dan ${hello.max_megabytes} MB.`,
-      `${hello.extensions.join(", ").toUpperCase()}. Up to ${hello.max_minutes} minutes and ${hello.max_megabytes} MB.`);
-  }
+  const minutes = hello?.max_minutes ?? 10, size = hello?.max_megabytes ?? 200;
+  $("limits").textContent = t(`WAV, FLAC, MP3, M4A, OGG, atau AIFF. Maksimal ${minutes} menit dan ${size} MB.`,
+                              `WAV, FLAC, MP3, M4A, OGG or AIFF. Up to ${minutes} minutes and ${size} MB.`);
+  choices();
 }
 
 // The helper's error codes, said as the Mac app says them.
@@ -117,8 +120,12 @@ async function home() {
   song = line = wave = job = null;
   preview = false;
   show("start");
+  requestAnimationFrame(ink);
+  hello = await ask("hello").catch(() => hello); // a model may be downloaded now
+  choices();
   try {
     const songs = await ask("songs");
+    $("library").hidden = !songs.length;
     $("songs").replaceChildren(...songs.map((s) => {
       const item = document.createElement("li");
       const button = document.createElement("button");
@@ -128,10 +135,80 @@ async function home() {
       item.append(button);
       return item;
     }));
-    $("nosongs").hidden = songs.length > 0;
   } catch (code) {
     problem(message(code));
   }
+}
+
+// The drop area's picture, as the Mac app's InkView: the six stems' colours as waves laid over each other.
+function ink() {
+  const el = $("ink");
+  if (!el.clientWidth) return;
+  const { g, w, h } = canvas(el);
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  g.globalCompositeOperation = dark ? "lighter" : "multiply";
+  [0, 1, 2, 3, 4, 5].forEach((stem, k) => {
+    g.globalAlpha = dark ? 0.45 : 0.6;
+    g.fillStyle = COLORS[stem];
+    g.beginPath();
+    for (let x = 0; x < w; x += 5) {
+      const place = x / w, p = place * 2 * Math.PI;
+      const slow = Math.abs(Math.sin(p * (1.3 + k * 0.7) + k * 2.1) * Math.sin(p * (0.5 + k * 0.23) + k));
+      const fast = 0.55 + 0.45 * Math.sin(p * (17 + k * 9) + k);
+      const half = Math.max(1, slow * fast * Math.sqrt(Math.sin(place * Math.PI)) * h * 0.46);
+      g.rect(x, h / 2 - half, 3.2, half * 2);
+    }
+    g.fill();
+  });
+}
+
+// The split choices, where this computer can run them; the helper keeps them in its settings.
+function choices() {
+  const models = Object.fromEntries((hello?.models ?? []).map((m) => [m.id, m]));
+  const settings = hello?.settings ?? {};
+  const best = models["bs-roformer-sw"]?.available ? models["bs-roformer-sw"] : null;
+  const kick = models.drumsep?.available ? models.drumsep : null;
+  const lead = models["lead-rhythm"]?.available ? models["lead-rhythm"] : null;
+  const chosen = best && settings.model === "bs-roformer-sw" ? "bs-roformer-sw" : "htdemucs_6s";
+  $("models").hidden = !best;
+  $("standard").setAttribute("aria-checked", chosen === "htdemucs_6s");
+  $("best").setAttribute("aria-checked", chosen === "bs-roformer-sw");
+  const personal = (what) => t(` Lisensi ${what} tidak diketahui, jadi pakai untuk keperluan pribadi saja.`,
+                               ` The licence of ${what} is unknown, so keep it to personal use.`);
+  if (best) {
+    $("modelNote").textContent = chosen === "bs-roformer-sw"
+      ? (best.slow ? t("Gitar, piano, drum, dan vokal lebih bersih, tetapi di komputer ini jauh lebih lambat: sekitar satu setengah kali panjang lagunya.",
+                       "Cleaner guitar, piano, drums and vocals, but much slower on this computer: about one and a half times the song's length.")
+                   : t("Gitar, piano, drum, dan vokal lebih bersih, tetapi lebih lambat.", "Cleaner guitar, piano, drums and vocals, but slower."))
+        + (best.ready ? "" : t(" Unduhan 700 MB saat pertama kali dipakai.", " Downloads 700 MB the first time."))
+        + personal(t("bobot model ini", "this model's weights"))
+      : t("htdemucs_6s: cepat, dan bagian pertama sudah bisa didengar dalam beberapa detik.",
+          "htdemucs_6s: quick, and the first part can be heard within seconds.");
+  }
+  const after = (slow, what) => slow
+    ? t(`Setelah lagu selesai dipisahkan, ${what[0]} dalam beberapa menit di komputer ini, tanpa menghentikan lagu.`,
+        `After a song is split, ${what[1]} in a few minutes on this computer, without stopping the song.`)
+    : t(`Setelah lagu selesai dipisahkan, ${what[0]} dalam sekitar satu menit, tanpa menghentikan lagu.`,
+        `After a song is split, ${what[1]} in about a minute, without stopping the song.`);
+  $("kickChoice").hidden = !kick;
+  $("kickOn").checked = !!settings.kick;
+  if (kick) $("kickNote").textContent = after(kick.slow, ["kick dipisahkan dari drum", "the kick is split off the drums"])
+    + (kick.ready ? "" : t(" Unduhan 437 MB saat pertama kali.", " Downloads 437 MB the first time.")) + personal("DrumSep");
+  $("leadChoice").hidden = !lead;
+  $("leadOn").checked = !!settings.lead;
+  if (lead) $("leadNote").textContent = after(lead.slow, ["model AI memisahkan gitar melodi dari gitar ritem", "the AI model splits the lead off the rhythm guitar"])
+    + (lead.ready ? "" : t(" Unduhan 337 MB saat pertama kali.", " Downloads 337 MB the first time."))
+    + t(" Lisensinya belum pasti, jadi pakai untuk keperluan pribadi saja.", " Its licence is unverified, so keep it to personal use.");
+}
+
+async function setting(change) {
+  try {
+    await ask("save_settings", { change });
+    if (hello) hello.settings = { ...hello.settings, ...change };
+  } catch (code) {
+    problem(message(code));
+  }
+  choices();
 }
 
 async function choose() {
@@ -143,6 +220,7 @@ function byUrl(event) {
   event.preventDefault();
   start(ask("split_url", { url: $("url").value.trim() }));
   $("url").value = "";
+  $("urlgo").disabled = true;
 }
 
 // A song file dropped on the window, as on the Mac.
@@ -691,6 +769,11 @@ async function setKey() {
 // ---- wiring
 $("choose").onclick = choose;
 $("byurl").onsubmit = byUrl;
+$("url").oninput = () => ($("urlgo").disabled = !$("url").value.trim());
+$("standard").onclick = () => setting({ model: "htdemucs_6s" });
+$("best").onclick = () => setting({ model: "bs-roformer-sw" });
+$("kickOn").onchange = () => setting({ kick: $("kickOn").checked });
+$("leadOn").onchange = () => setting({ lead: $("leadOn").checked });
 $("cancel").onclick = cancel;
 $("back").onclick = () => (preview ? cancel() : home());
 $("play").onclick = togglePlay;
@@ -719,6 +802,7 @@ document.addEventListener("keydown", (e) => {
   if (action) { e.preventDefault(); action(); }
 });
 new ResizeObserver(() => song && redraw()).observe($("board"));
+new ResizeObserver(() => !$("start").hidden && ink()).observe($("ink"));
 
 (async () => {
   try {

@@ -23,24 +23,41 @@
 
   <!-- Start: a song file, a URL, or a song split before -->
   <main id="start" class="screen page">
-    <section class="target">
-      <h1 data-t="start.title"></h1>
-      <p class="muted" data-t="start.what"></p>
-      <div class="actions">
-        <button id="choose" class="primary" data-t="start.choose"></button>
-        <span class="muted" data-t="start.or"></span>
-        <form id="byurl" class="url">
+    <div class="column">
+      <h1 class="large" data-t="start.title"></h1>
+      <button id="choose" class="drop">
+        <canvas id="ink" aria-hidden="true"></canvas>
+        <span class="caption"><strong data-t="start.choose"></strong><span id="limits" class="muted"></span></span>
+      </button>
+      <form id="byurl" class="block">
+        <h2 data-t="start.url"></h2>
+        <div class="url">
           <input id="url" type="url" required autocomplete="off" spellcheck="false">
-          <button class="primary" data-t="start.split"></button>
-        </form>
-      </div>
-      <p id="limits" class="small muted"></p>
-    </section>
-    <section>
-      <h2 data-t="start.recent"></h2>
-      <ul id="songs" class="songs"></ul>
-      <p id="nosongs" class="muted" data-t="start.none" hidden></p>
-    </section>
+          <button id="urlgo" disabled data-t="start.download"></button>
+        </div>
+        <p class="small muted" data-t="start.sites"></p>
+      </form>
+      <section id="models" class="block" hidden>
+        <h2 data-t="model"></h2>
+        <div class="segmented" role="radiogroup">
+          <button id="standard" role="radio" data-t="model.standard"></button>
+          <button id="best" role="radio" data-t="model.best"></button>
+        </div>
+        <p id="modelNote" class="small muted"></p>
+      </section>
+      <section id="kickChoice" class="block tight" hidden>
+        <label class="check"><input id="kickOn" type="checkbox"> <span data-t="choice.kick"></span></label>
+        <p id="kickNote" class="small muted"></p>
+      </section>
+      <section id="leadChoice" class="block tight" hidden>
+        <label class="check"><input id="leadOn" type="checkbox"> <span data-t="choice.lead"></span></label>
+        <p id="leadNote" class="small muted"></p>
+      </section>
+      <section id="library" class="block" hidden>
+        <h2 data-t="start.recent"></h2>
+        <ul id="songs" class="songs"></ul>
+      </section>
+    </div>
   </main>
 
   <!-- Splitting: the helper's progress, until the first part can be played -->
