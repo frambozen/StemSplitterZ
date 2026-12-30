@@ -1,7 +1,7 @@
 name: Windows
 # Towards a Windows version: the Python helper's tests and a real split with the model on the processor, and the
 # playback engine built with clang and measured sample by sample, with its WASAPI output (a build machine may
-# have no sound device; then opening one has to fail cleanly). Then the app (desktop/, Tauri) is built with its
+# have no sound device; then opening one has to fail cleanly). Then the app (windows/, Tauri) is built with its
 # installer, which brings its own Python and the helper; it is installed as anyone would install it, and the
 # installed app is checked: it starts the helper, splits a song and opens it in the engine. The installer is kept
 # on the run's page.
@@ -42,7 +42,7 @@ jobs:
           URL="https://github.com/astral-sh/python-build-standalone/releases/download/$PY_RELEASE"
           curl -fsSL -o "$RUNNER_TEMP/$FILE" "$URL/${FILE//+/%2B}"
           curl -fsSL "$URL/SHA256SUMS" | grep " $FILE\$" | (cd "$RUNNER_TEMP" && sha256sum -c -)
-          R=desktop/src-tauri/runtime
+          R=windows/src-tauri/runtime
           mkdir -p "$R/helper/stemsplitterz"
           tar -xzf "$RUNNER_TEMP/$FILE" -C "$R"   # unpacks as python/
           "$R/python/python.exe" -m pip install --quiet --no-cache-dir --disable-pip-version-check -r helper/requirements.txt
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version: "22" }
       - name: The app and its installer
-        working-directory: desktop
+        working-directory: windows
         shell: bash
         run: |
           npm ci --no-audit --no-fund
@@ -61,7 +61,7 @@ jobs:
       - name: Installed as anyone would, the app splits a song and plays it
         shell: bash
         run: |
-          SETUP="$(ls desktop/src-tauri/target/release/bundle/nsis/*.exe | head -1)"
+          SETUP="$(ls windows/src-tauri/target/release/bundle/nsis/*.exe | head -1)"
           "$SETUP" //S   # silently, into Program Files
           APP="$(ls "/c/Program Files/StemSplitterZ/"*.exe | grep -iv uninstall | head -1)"
           echo "installed: $APP"
@@ -74,5 +74,5 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: StemSplitterZ-windows-installer
-          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          path: windows/src-tauri/target/release/bundle/nsis/*.exe
           compression-level: 0   # already compressed

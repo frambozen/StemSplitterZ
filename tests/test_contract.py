@@ -31,9 +31,9 @@ def test_every_request_exists_with_its_parameters():
             wanted = inspect.signature(getattr(Helper, method)).parameters
             for name in re.findall(r'"(\w+)":', params or ""):
                 assert name in wanted or name in ("lang", "routes", "device"), (method, name)
-    # The Windows app's window (desktop/) asks too: every request it makes exists, and between them they use all.
-    desktop = (Path(__file__).parent.parent / "desktop" / "src" / "main.js").read_text(encoding="utf-8")
-    asked = set(re.findall(r'\bask\(\s*"(\w+)"', desktop))
+    # The Windows app's window (windows/) asks too: every request it makes exists, and between them they use all.
+    window = (Path(__file__).parent.parent / "windows" / "src" / "main.js").read_text(encoding="utf-8")
+    asked = set(re.findall(r'\bask\(\s*"(\w+)"', window))
     assert asked <= METHODS, asked - METHODS
     assert seen | asked == METHODS, METHODS ^ (seen | asked)
 
