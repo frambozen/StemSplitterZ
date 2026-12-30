@@ -122,7 +122,7 @@ body.dropping .target { border-color: var(--accent); }
 .sidebar { width: 300px; flex: none; overflow: auto; padding: 16px; background: var(--panel); border-left: 1px solid var(--line);
            display: flex; flex-direction: column; gap: 16px; }
 .sidebar section { display: flex; flex-direction: column; gap: 10px; }
-.sidebar h3 { font-size: 14px; font-weight: 600; margin: 0; display: flex; gap: 8px; }
+.sidebar h2 { font-size: 14px; font-weight: 600; margin: 0; display: flex; gap: 8px; }
 .sidebar hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
 .row3 { display: flex; gap: 8px; }
 .row3 button { flex: 1; padding: 4px 6px; }
