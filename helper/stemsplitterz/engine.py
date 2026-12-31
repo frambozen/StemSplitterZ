@@ -149,6 +149,8 @@ def _directml():
     """DirectML's device for the card directx_card() found (a laptop may also have graphics built into its
     processor, which come first), or its default one."""
     import torch_directml
+    if torch_directml.device_count() < 1:  # asked for a device then, it crashes the whole process
+        raise RuntimeError("DirectML has no device here (the card's driver may be too old)")
     card = (directx_card() or "").lower()
     for index in range(torch_directml.device_count()):
         if card and torch_directml.device_name(index).strip().lower() == card.strip():
@@ -217,7 +219,10 @@ def gpu_usable(name) -> bool:
 
 def on_gpu(name) -> bool:
     """Model `name` can run on this computer's GPU: there is one good enough, and the model never failed on it."""
-    return default_engine() == "torch" and gpu_kind() is not None and gpu_usable(name)
+    if default_engine() != "torch" or gpu_kind() is None or not gpu_usable(name):
+        return False
+    # DirectML downloaded may still have no device (a driver too old): only then is PyTorch loaded to find out.
+    return gpu_kind() != "dml" or gpu() is not None
 
 
 @contextlib.contextmanager

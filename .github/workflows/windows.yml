@@ -142,12 +142,18 @@ jobs:
           d = cuda.Download(); d.start()
           while d.status()['state'] == 'working': time.sleep(2)
           print(d.status()); raise SystemExit(d.status()['state'] != 'done')" || fail "the DirectML download failed"
-          "$R/python/python.exe" packaging/check-directml.py || fail "a network gives other numbers on DirectML"
-          # The real standard model, as the app runs it on such a card.
-          (cd "$R/helper" && SSZ_GPU=dml "$R/python/python.exe" -m stemsplitterz selftest) > dml.txt 2>&1
-          code=$?; cat dml.txt
-          [ $code = 0 ] || fail "the standard model on DirectML: $(tail -1 dml.txt)"
-          grep -q "GPU)" dml.txt || fail "the standard model ran on the processor, not on DirectML"
+          "$R/python/python.exe" packaging/check-directml.py | tee directml.txt || fail "a network gives other numbers on DirectML"
+          # The real standard model, as the app runs it on such a card: on DirectML if it has a device here, and
+          # otherwise on the processor, without crashing (asked for a device it does not have, DirectML does).
+          code=0
+          (cd "$R/helper" && SSZ_GPU=dml "$R/python/python.exe" -m stemsplitterz selftest) > dml.txt 2>&1 || code=$?
+          cat dml.txt
+          [ $code = 0 ] || fail "the standard model with DirectML chosen (exit $code): $(tail -1 dml.txt)"
+          if grep -q "devices: none" directml.txt; then
+            grep -q "(CPU)" dml.txt || fail "without a DirectML device, the standard model did not fall back to the processor"
+          else
+            grep -q "GPU)" dml.txt || fail "the standard model ran on the processor, not on DirectML"
+          fi
       - uses: actions/upload-artifact@v6
         if: success() || failure()   # also when the installed app's check failed, to look at it
         with:

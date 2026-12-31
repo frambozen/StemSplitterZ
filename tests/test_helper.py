@@ -1312,6 +1312,7 @@ def test_gpu_models_on_an_intel_mac_only_with_a_working_amd_gpu(monkeypatch):
     gpu_models = ("bs-roformer-sw", "lead-rhythm", "drumsep")
     monkeypatch.setattr(engine, "default_engine", lambda: "torch")
     offered = {}
+    monkeypatch.setattr(engine, "gpu", lambda: object())  # a device that works
     for answer in ("0", "1", "cuda", "dml"):  # no good GPU, an Intel Mac's AMD one, an NVIDIA one, a Radeon on Windows
         monkeypatch.setenv("SSZ_GPU", answer)
         engine.gpu_kind.cache_clear()
@@ -1320,6 +1321,13 @@ def test_gpu_models_on_an_intel_mac_only_with_a_working_amd_gpu(monkeypatch):
     assert all(offered["1"][m]["available"] and offered["1"][m]["slow"] for m in gpu_models)
     assert all(offered["cuda"][m]["available"] and not offered["cuda"][m]["slow"] for m in gpu_models)
     assert all(offered["dml"][m]["available"] for m in gpu_models)
+    # DirectML downloaded, but no device to run on (a driver too old): the processor's models only.
+    monkeypatch.setenv("SSZ_GPU", "dml")
+    engine.gpu_kind.cache_clear()
+    monkeypatch.setattr(engine, "gpu", lambda: None)
+    assert not any(m["available"] for m in engine.models() if m["id"] in gpu_models)
+    monkeypatch.undo()
+    monkeypatch.setattr(engine, "default_engine", lambda: "torch")
     monkeypatch.setenv("SSZ_GPU", "1")
     engine.gpu_kind.cache_clear()
     assert offered["1"]["notes"]["available"] == offered["0"]["notes"]["available"]  # tabs need no GPU
