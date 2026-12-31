@@ -14,6 +14,7 @@ import logging
 import math
 import os
 import platform
+import re
 import subprocess
 import sys
 from functools import lru_cache
@@ -59,7 +60,12 @@ _trying = set()  # first runs going on in this helper
 
 
 CUDA_MEMORY = 4000  # MB an NVIDIA card needs: High quality takes about 2.8 GB at its peak
+DIRECTX_MEMORY = 4000  # and an AMD or Intel card, through DirectML: the same models
 GPU_NAMES = {"mps": "AMD GPU", "cuda": "NVIDIA GPU"}
+# Windows' display adapters (a Radeon's or an Arc's driver), with their own memory: what DirectML could use.
+ADAPTERS = ("Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\"
+            "{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -ErrorAction SilentlyContinue | "
+            "ForEach-Object { \"$($_.DriverDesc)|$($_.'HardwareInformation.qwMemorySize')\" }")
 
 
 @lru_cache(maxsize=None)
@@ -67,8 +73,8 @@ def gpu_kind():
     """The GPU PyTorch could use here, found without loading PyTorch: "mps" for an Intel Mac's AMD Radeon (what
     PyTorch's Metal backend supports on Intel Macs; Intel's own graphics run Metal slowly, unsupported), "cuda"
     for an NVIDIA card with CUDA_MEMORY or more (nvidia-smi comes with its driver) and a PyTorch built with CUDA,
-    or None: the processor.
-    SSZ_GPU=0, 1 (or mps) or cuda says so instead, for tests."""
+    "dml" for an AMD Radeon or Intel Arc card on Windows with DirectML downloaded (cuda.py), or None: the processor.
+    SSZ_GPU=0, 1 (or mps), cuda or dml says so instead, for tests."""
     forced = os.environ.get("SSZ_GPU")
     if forced:
         return {"0": None, "1": "mps"}.get(forced, forced)
@@ -81,9 +87,11 @@ def gpu_kind():
             gpus = json.loads(found).get("SPDisplaysDataType", [])
             return "mps" if any("radeon" in g.get("sppci_model", "").lower()
                                 or "amd" in g.get("spdisplays_vendor", "").lower() for g in gpus) else None
-        if "+cu" not in importlib.metadata.version("torch"):  # PyTorch built without CUDA ("2.8.0+cu126" has it)
-            return None
-        return "cuda" if nvidia() else None
+        if "+cu" in importlib.metadata.version("torch"):  # PyTorch built with CUDA ("2.8.0+cu126")
+            return "cuda" if nvidia() else None
+        if importlib.util.find_spec("torch_directml") is not None:
+            return "dml" if directx_card() else None
+        return None
     except (OSError, subprocess.SubprocessError, ValueError, importlib.metadata.PackageNotFoundError):
         return None
 
@@ -100,6 +108,55 @@ def nvidia() -> bool:
 
 
 @lru_cache(maxsize=None)
+def directx_card():
+    """The name of an AMD Radeon or Intel Arc card on Windows with DIRECTX_MEMORY or more of its own, for DirectML;
+    None if there is none (an NVIDIA card goes through CUDA instead; graphics built into the processor share its
+    memory, and are slower than it). SSZ_DIRECTX_CARD names one instead, for tests."""
+    forced = os.environ.get("SSZ_DIRECTX_CARD")
+    if forced is not None:
+        return forced or None
+    if sys.platform != "win32":
+        return None
+    try:
+        found = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ADAPTERS],
+                               capture_output=True, text=True, timeout=20, **paths.QUIET).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _card(found)
+
+
+def _card(adapters):
+    """From ADAPTERS' lines ("name|bytes of its own memory"), the first Radeon or Arc with enough memory."""
+    for line in adapters.splitlines():
+        name, _, memory = line.strip().rpartition("|")
+        try:
+            megabytes = int(memory or 0) / 2**20
+        except ValueError:
+            continue
+        if re.search(r"radeon|\barc\b", name, re.I) and megabytes >= DIRECTX_MEMORY:
+            return name
+    return None
+
+
+def gpu_name(device) -> str:
+    """How a device is shown: "NVIDIA GPU", "AMD GPU", "Intel GPU"."""
+    if device.type == "privateuseone":  # DirectML
+        return "Intel GPU" if re.search(r"\barc\b|intel", directx_card() or "", re.I) else "AMD GPU"
+    return GPU_NAMES[device.type]
+
+
+def _directml():
+    """DirectML's device for the card directx_card() found (a laptop may also have graphics built into its
+    processor, which come first), or its default one."""
+    import torch_directml
+    card = (directx_card() or "").lower()
+    for index in range(torch_directml.device_count()):
+        if card and torch_directml.device_name(index).strip().lower() == card.strip():
+            return torch_directml.device(index)
+    return torch_directml.device()
+
+
+@lru_cache(maxsize=None)
 def gpu():
     """PyTorch's device for this GPU, if there is one and PyTorch can use it; None: the processor."""
     kind = gpu_kind()
@@ -107,14 +164,18 @@ def gpu():
         return None
     import torch
     try:
-        usable = torch.backends.mps.is_available() if kind == "mps" else torch.cuda.is_available()
-        if not usable:  # on Windows, PyTorch built without CUDA, or a driver too old for it
-            return None
-        (torch.ones(4, device=kind) * 2).cpu()
+        if kind == "dml":
+            device = _directml()
+        else:
+            usable = torch.backends.mps.is_available() if kind == "mps" else torch.cuda.is_available()
+            if not usable:  # on Windows, PyTorch built without CUDA, or a driver too old for it
+                return None
+            device = torch.device(kind)
+        (torch.ones(4, device=device) * 2).cpu()
     except Exception as problem:  # there, but not working
         log.warning("The GPU does not work, the processor instead: %s", problem)
         return None
-    return torch.device(kind)
+    return device
 
 
 def free_gpu():
@@ -244,10 +305,12 @@ class TorchEngine:
         self.model = get_model(MODEL)
         self.sources = list(self.model.sources)
         self.device = (gpu() if on_gpu(MODEL) else None) or "cpu"
+        if self.device != "cpu" and self.device.type == "privateuseone":
+            _demucs_ffts_on_processor()
 
     @property
     def label(self):
-        return "PyTorch (CPU)" if self.device == "cpu" else f"PyTorch ({GPU_NAMES[self.device.type]})"
+        return "PyTorch (CPU)" if self.device == "cpu" else f"PyTorch ({gpu_name(self.device)})"
 
     def run(self, mix: np.ndarray, step, level=None) -> dict:
         if self.device != "cpu":
@@ -286,6 +349,40 @@ class TorchEngine:
         with torch.no_grad(), (follow.borrowing(apply) if follow else contextlib.nullcontext()):
             out = apply.apply_model(self.model, ((wav - mean) / std)[None], **options)[0]
         return dict(zip(self.sources, (out * std + mean).cpu().numpy()))
+
+
+def _demucs_ffts_on_processor():
+    """demucs takes its FFTs and complex numbers to the processor on Apple's and Intel's GPUs, which have neither,
+    but not on DirectML ("privateuseone"), which has neither too: there, the same, around HTDemucs's own steps.
+    The spectrum is made on the processor (_spec), and the network's output turned back into sound there
+    (_mask, _ispec), back on the card for what follows."""
+    from demucs import htdemucs
+    model = htdemucs.HTDemucs
+    if getattr(model, "_ffts_on_processor", False):
+        return
+    spec, mask, ispec, forward = model._spec, model._mask, model._ispec, model.forward
+
+    def on_card(t):
+        return t.device.type == "privateuseone"
+
+    def _spec(self, x):
+        return spec(self, x.cpu())
+
+    def _mask(self, z, m):
+        return mask(self, z.cpu(), m.cpu())
+
+    def _ispec(self, z, length=None, scale=0):
+        x = ispec(self, z.cpu(), length, scale)
+        return x.to(self._card) if self._card is not None else x
+
+    def _forward(self, mix):
+        self._card = mix.device if on_card(mix) else None
+        return forward(self, mix)
+
+    for name, wrapped in (("_spec", _spec), ("_mask", _mask), ("_ispec", _ispec), ("forward", _forward)):
+        setattr(model, name, wrapped)
+    model._card = None
+    model._ffts_on_processor = True
 
 
 class _Progress:
@@ -446,7 +543,7 @@ class TorchRoformerEngine:
         fetch_sw(fetching)
         from . import roformer
         self.device = gpu()
-        self.label = f"BS-RoFormer SW, PyTorch ({GPU_NAMES[self.device.type]})"
+        self.label = f"BS-RoFormer SW, PyTorch ({gpu_name(self.device)})"
         config = json.loads((SW_DIR / "config.json").read_text())
         model = roformer.BSRoformer(config["model"])
         model.load_state_dict(roformer.read_safetensors(SW_DIR / "model.safetensors"), strict=True)

@@ -49,10 +49,12 @@ class Helper:
             raise audio.StemError("too_big")
         return self.studio.submit(source, source.name, keep=True)
 
-    # ---- PyTorch's CUDA build, for an NVIDIA card (Windows)
+    # ---- GPU support on Windows: CUDA for an NVIDIA card, DirectML for an AMD or Intel one (cuda.py)
     def cuda(self):
-        return {"wanted": cuda.wanted(), "installed": cuda.installed(), "megabytes": cuda.MEGABYTES,
-                **self.cuda_download.status()}
+        which = cuda.kind()
+        return {"wanted": cuda.wanted(), "installed": cuda.installed(), "kind": which,
+                "card": engine.directx_card() if which == "directml" else None,
+                "megabytes": cuda.MEGABYTES[which or "cuda"], **self.cuda_download.status()}
 
     def fetch_cuda(self):
         return self.cuda_download.start()

@@ -11,8 +11,11 @@ OUTPUT = Path(os.environ.get("SSZ_OUTPUT", "~/Music/StemSplitterZ")).expanduser(
 MODELS = SUPPORT / "models"
 # PyTorch's CUDA build, downloaded once for an NVIDIA card (cuda.py): found before the processor-only one.
 CUDA = SUPPORT / "cuda"
-if (CUDA / "torch").is_dir() and str(CUDA) not in sys.path:
-    sys.path.insert(0, str(CUDA))
+# Or PyTorch 2.4 with DirectML, for an AMD or Intel card (cuda.py too): found before it the same way.
+DIRECTML = SUPPORT / "directml"
+for _gpu in (CUDA, DIRECTML):
+    if (_gpu / "torch").is_dir() and str(_gpu) not in sys.path:
+        sys.path.insert(0, str(_gpu))
 # Programs the helper starts (ffmpeg, yt-dlp, speech) without a console window of their own: the app starts the
 # helper without one, and on Windows each console program would otherwise flash one on the screen.
 QUIET = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW

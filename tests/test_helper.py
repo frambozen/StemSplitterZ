@@ -1312,13 +1312,14 @@ def test_gpu_models_on_an_intel_mac_only_with_a_working_amd_gpu(monkeypatch):
     gpu_models = ("bs-roformer-sw", "lead-rhythm", "drumsep")
     monkeypatch.setattr(engine, "default_engine", lambda: "torch")
     offered = {}
-    for answer in ("0", "1", "cuda"):  # no good GPU, an Intel Mac's AMD one, an NVIDIA one
+    for answer in ("0", "1", "cuda", "dml"):  # no good GPU, an Intel Mac's AMD one, an NVIDIA one, a Radeon on Windows
         monkeypatch.setenv("SSZ_GPU", answer)
         engine.gpu_kind.cache_clear()
         offered[answer] = {m["id"]: m for m in engine.models()}
     assert not any(offered["0"][m]["available"] for m in gpu_models)
     assert all(offered["1"][m]["available"] and offered["1"][m]["slow"] for m in gpu_models)
     assert all(offered["cuda"][m]["available"] and not offered["cuda"][m]["slow"] for m in gpu_models)
+    assert all(offered["dml"][m]["available"] for m in gpu_models)
     monkeypatch.setenv("SSZ_GPU", "1")
     engine.gpu_kind.cache_clear()
     assert offered["1"]["notes"]["available"] == offered["0"]["notes"]["available"]  # tabs need no GPU
@@ -1425,6 +1426,54 @@ def test_windows_speaks_cue_names(tmp_path, monkeypatch):
     assert made.name != "beeps.wav" and 0.2 < len(sound) / rate < 3
 
 
+def test_an_amd_or_intel_card_on_windows_is_found_for_directml(monkeypatch):
+    from stemsplitterz import cuda, engine
+    # Windows' display adapters: name and bytes of the card's own memory.
+    assert engine._card("Intel(R) UHD Graphics 770|2147483648\r\nAMD Radeon RX 6600 XT|8573157376\r\n") \
+        == "AMD Radeon RX 6600 XT"
+    assert engine._card("Intel(R) Arc(TM) A750 Graphics|8589934592") == "Intel(R) Arc(TM) A750 Graphics"
+    assert engine._card("AMD Radeon(TM) Graphics|536870912") is None  # built into the processor, half a GB
+    assert engine._card("NVIDIA GeForce RTX 3060|12884901888\nMicrosoft Basic Render Driver|") is None
+    monkeypatch.setenv("SSZ_DIRECTX_CARD", "AMD Radeon RX 6600 XT")
+    engine.directx_card.cache_clear()
+
+    class Device:
+        type = "privateuseone"
+    assert engine.gpu_name(Device()) == "AMD GPU"
+    monkeypatch.setenv("SSZ_DIRECTX_CARD", "Intel(R) Arc(TM) A750 Graphics")
+    engine.directx_card.cache_clear()
+    assert engine.gpu_name(Device()) == "Intel GPU"
+    engine.directx_card.cache_clear()
+    # Its download: only the three files, each pinned to its hash on PyPI.
+    monkeypatch.setenv("SSZ_GPU_SUPPORT", "directml")
+    assert cuda.kind() == "directml"
+
+
+def test_directml_download_takes_only_files_with_the_right_hash(tmp_path):
+    from stemsplitterz import cuda
+    command = cuda.command(tmp_path / "directml-1.part", "directml")
+    assert "--require-hashes" in command and "--no-deps" in command and "--index-url" not in command
+    wanted = (tmp_path / "directml-1.part.txt").read_text().splitlines()
+    assert wanted == [f"{spec} --hash=sha256:{digest}" for spec, digest in cuda.DIRECTML.items()]
+    assert {w.split("==")[0] for w in wanted} == {"torch", "torchaudio", "torch-directml"}
+    assert all(len(digest) == 64 for digest in cuda.DIRECTML.values())
+
+
+def test_demucs_on_directml_keeps_its_numbers_on_the_processor():
+    torch = pytest.importorskip("torch")
+    htdemucs = pytest.importorskip("demucs.htdemucs")
+    from stemsplitterz import engine
+    torch.manual_seed(0)
+    model = htdemucs.HTDemucs(["drums", "bass"], channels=8, t_layers=1, segment=1).eval()
+    audio = torch.randn(1, 2, 44100) * 0.1
+    with torch.no_grad():
+        before = model(audio)
+        engine._demucs_ffts_on_processor()
+        engine._demucs_ffts_on_processor()  # twice: wrapped once
+        after = model(audio)
+    assert torch.equal(before, after)  # on the processor, the wrapping changes nothing
+
+
 def test_cuda_download_is_offered_followed_and_left_whole(tmp_path, monkeypatch):
     """PyTorch's CUDA build for an NVIDIA card: pip's progress followed; cut short, nothing is left half there."""
     from stemsplitterz import cuda, paths
@@ -1438,7 +1487,7 @@ def test_cuda_download_is_offered_followed_and_left_whole(tmp_path, monkeypatch)
     fake = tmp_path / "fakepip.py"
     fake.write_text("import sys, pathlib\nprint('Progress 5 of 10', flush=True)\n"
                     "target = pathlib.Path(sys.argv[sys.argv.index('--target') + 1])\n(target / 'torch').mkdir(parents=True)\n")
-    monkeypatch.setattr(cuda, "command", lambda target: [sys.executable, str(fake), "--target", str(target)])
+    monkeypatch.setattr(cuda, "command", lambda target, which: [sys.executable, str(fake), "--target", str(target)])
     download = cuda.Download()
     download.start()
     for _ in range(100):
@@ -1449,7 +1498,7 @@ def test_cuda_download_is_offered_followed_and_left_whole(tmp_path, monkeypatch)
     # One that fails: no half-made folder left.
     import shutil
     shutil.rmtree(tmp_path / "cuda")
-    monkeypatch.setattr(cuda, "command", lambda target: [sys.executable, "-c", "print('no network'); raise SystemExit(1)"])
+    monkeypatch.setattr(cuda, "command", lambda target, which: [sys.executable, "-c", "print('no network'); raise SystemExit(1)"])
     download = cuda.Download()
     download.start()
     for _ in range(100):

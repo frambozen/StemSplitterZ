@@ -124,6 +124,30 @@ jobs:
             || { cat window.txt; sed 's/^/::error::window: /' window.txt; \
                  tail -5 "$LOCALAPPDATA/StemSplitterZ/StemSplitterZ.log" 2>/dev/null | sed 's/^/::error::log: /'; exit 1; }
           cat window.txt
+      - name: GPU support for AMD and Intel cards (DirectML), downloaded as the app does, gives the same stems
+        # Optional until a real Radeon has tried it: here only Windows' software device (WARP) runs DirectML.
+        continue-on-error: true
+        shell: bash
+        env:
+          SSZ_SUPPORT: ${{ runner.temp }}\ssz-directml
+          SSZ_GPU_SUPPORT: directml
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          R="/c/Program Files/StemSplitterZ/runtime"
+          export PYTHONPATH="$(cygpath -w "$R/helper")"
+          # The download the app's button starts: PyTorch 2.4.1 and DirectML, each file checked against its hash.
+          "$R/python/python.exe" -c "
+          import time
+          from stemsplitterz import cuda
+          d = cuda.Download(); d.start()
+          while d.status()['state'] == 'working': time.sleep(2)
+          print(d.status()); raise SystemExit(d.status()['state'] != 'done')" || fail "the DirectML download failed"
+          "$R/python/python.exe" packaging/check-directml.py || fail "a network gives other numbers on DirectML"
+          # The real standard model, as the app runs it on such a card.
+          (cd "$R/helper" && SSZ_GPU=dml "$R/python/python.exe" -m stemsplitterz selftest) > dml.txt 2>&1
+          code=$?; cat dml.txt
+          [ $code = 0 ] || fail "the standard model on DirectML: $(tail -1 dml.txt)"
+          grep -q "GPU)" dml.txt || fail "the standard model ran on the processor, not on DirectML"
       - uses: actions/upload-artifact@v6
         if: success() || failure()   # also when the installed app's check failed, to look at it
         with:

@@ -55,7 +55,6 @@ let clip = null, clipFile = null, previewingClip = false, loopBeforeClip = null,
 const WORDS = {
   "setup.title": ["Mesin pemisah belum siap", "The splitting engine isn't ready"],
   "setup.what": ["Pasang StemSplitterZ lagi, lalu buka aplikasinya kembali.", "Install StemSplitterZ again, then open the app again."],
-  "cuda.title": ["Dukungan GPU NVIDIA", "NVIDIA GPU support"],
   "start.title": ["Pisahkan lagu menjadi stem-stemnya", "Split a song into its stems"],
   "start.choose": ["Pilih lagu atau seret ke sini", "Choose a song or drop it here"],
   "start.url": ["Atau tempel URL YouTube", "Or paste a YouTube URL"],
@@ -275,15 +274,20 @@ function choices() {
     + t(" Lisensinya belum pasti, jadi pakai untuk keperluan pribadi saja.", " Its licence is unverified, so keep it to personal use.");
 }
 
-// PyTorch's CUDA build for an NVIDIA card, downloaded once; the splitting engine starts again to take it in.
+// GPU support, downloaded once (PyTorch's CUDA build for an NVIDIA card, DirectML for an AMD or Intel one); the
+// splitting engine starts again to take it in.
 let cudaWatching = false;
 async function cudaView() {
   const offer = await ask("cuda").catch(() => null);
   $("cudaOffer").hidden = !offer || !(offer.wanted || offer.state === "working");
   if ($("cudaOffer").hidden) return;
+  const brand = offer.kind === "directml" ? (/\barc\b|intel/i.test(offer.card ?? "") ? "Intel" : "AMD") : "NVIDIA";
+  const size = offer.megabytes >= 1000 ? `${(offer.megabytes / 1000).toFixed(1)} GB` : `${offer.megabytes} MB`;
+  const card = offer.card ? ` (${offer.card})` : "";
+  $("cudaTitle").textContent = t(`Dukungan GPU ${brand}`, `${brand} GPU support`);
   $("cudaNote").textContent = t(
-    `Komputer ini punya kartu grafis NVIDIA. Dengan dukungan GPU (unduhan ${(offer.megabytes / 1000).toFixed(1)} GB, sekali saja), lagu dipisahkan jauh lebih cepat, dan Kualitas tinggi, kick, serta gitar melodi bisa dipakai.`,
-    `This computer has an NVIDIA graphics card. With GPU support (a ${(offer.megabytes / 1000).toFixed(1)} GB download, once), songs split much faster, and High quality, the kick and the lead guitar can be used.`);
+    `Komputer ini punya kartu grafis ${brand}${card}. Dengan dukungan GPU (unduhan ${size}, sekali saja), lagu dipisahkan jauh lebih cepat, dan Kualitas tinggi, kick, serta gitar melodi bisa dipakai.`,
+    `This computer has an ${brand} graphics card${card}. With GPU support (a ${size} download, once), songs split much faster, and High quality, the kick and the lead guitar can be used.`);
   const working = offer.state === "working";
   $("fetchCuda").textContent = working ? t("Mengunduh…", "Downloading…") : t("Unduh dukungan GPU", "Download GPU support");
   $("fetchCuda").disabled = working;
