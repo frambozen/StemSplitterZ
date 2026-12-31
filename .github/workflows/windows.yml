@@ -91,6 +91,26 @@ jobs:
           "$APP" --check check.wav > check.txt 2>&1 || { cat check.txt; tail -5 check.txt | sed 's/^/::error::/'; \
             tail -5 "$LOCALAPPDATA/StemSplitterZ/StemSplitterZ.log" 2>/dev/null | sed 's/^/::error::log: /'; exit 1; }
           cat check.txt
+          # And opened as anyone would: its window comes up and stays (--check makes none, and 1.2.0's first
+          # build closed at once on every PC, before its window).
+          cat > window.ps1 <<'PS'
+          $p = Start-Process -FilePath $args[0] -PassThru
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep 1; $p.Refresh()
+            if ($p.HasExited) { Write-Output "closed by itself, code $($p.ExitCode)"; exit 2 }
+            if ($p.MainWindowTitle -eq 'StemSplitterZ') { break }
+          }
+          Start-Sleep 5; $p.Refresh()
+          $title = $p.MainWindowTitle; $gone = $p.HasExited
+          if (-not $gone) { Stop-Process -Id $p.Id -Force }
+          if ($gone) { Write-Output "closed by itself after its window"; exit 2 }
+          if ($title -ne 'StemSplitterZ') { Write-Output "no window after 40 s (title: '$title')"; exit 3 }
+          Write-Output "the window opened and stayed"
+          PS
+          powershell -NoProfile -ExecutionPolicy Bypass -File window.ps1 "$(cygpath -w "$APP")" > window.txt 2>&1 \
+            || { cat window.txt; sed 's/^/::error::window: /' window.txt; \
+                 tail -5 "$LOCALAPPDATA/StemSplitterZ/StemSplitterZ.log" 2>/dev/null | sed 's/^/::error::log: /'; exit 1; }
+          cat window.txt
       - uses: actions/upload-artifact@v6
         if: success() || failure()   # also when the installed app's check failed, to look at it
         with:

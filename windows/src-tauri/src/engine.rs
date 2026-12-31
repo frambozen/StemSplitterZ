@@ -45,9 +45,17 @@ pub struct Player(Mutex<Engine>);
 impl Player {
     /// The engine, playing through the system's default output (if there is one).
     pub fn new() -> Player {
-        let engine = unsafe { ssz_create() };
-        unsafe { ssz_open(engine, c"".as_ptr()) };
-        Player(Mutex::new(Engine(engine)))
+        // On a thread of its own: opening the device sets up COM for many threads (WASAPI) on the thread it
+        // runs on, and the window needs the main thread's COM for one (OLE), or it stops before it opens. Its
+        // device list is made then, once, so what the window asks later uses it from the main thread as it is.
+        let engine = std::thread::spawn(|| {
+            let engine = unsafe { ssz_create() };
+            unsafe { ssz_open(engine, c"".as_ptr()) };
+            Engine(engine)
+        })
+        .join()
+        .expect("the playback engine could not start");
+        Player(Mutex::new(engine))
     }
 
     fn engine(&self) -> *mut c_void {

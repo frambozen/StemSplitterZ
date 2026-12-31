@@ -45,7 +45,33 @@ fn menu_language(app: AppHandle, lang: String) -> Result<(), String> {
     app.set_menu(menu(&app, &lang).map_err(|e| e.to_string())?).map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// A crash is written to the log the helper uses, and on Windows also said in a message box: a Windows app has no
+/// console, so it would otherwise just close, without a word anywhere.
+fn report_crashes() {
+    std::panic::set_hook(Box::new(|info| {
+        let text = format!("StemSplitterZ stopped: {info}");
+        let log = helper::support().join("StemSplitterZ.log");
+        let _ = std::fs::create_dir_all(helper::support());
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+            use std::io::Write;
+            let _ = writeln!(file, "{text}");
+        }
+        eprintln!("{text}");
+        #[cfg(windows)]
+        {
+            #[link(name = "user32")]
+            extern "system" {
+                fn MessageBoxW(window: *mut std::ffi::c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
+            }
+            let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+            let shown = format!("{text}\n\nThis is also written in {}", log.display());
+            unsafe { MessageBoxW(std::ptr::null_mut(), wide(&shown).as_ptr(), wide("StemSplitterZ").as_ptr(), 0x10) };
+        }
+    }));
+}
+
 fn main() {
+    report_crashes();
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--check") {
         #[cfg(windows)]
