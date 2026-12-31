@@ -46,19 +46,21 @@ impl Player {
     /// The engine, playing through the system's default output (if there is one).
     pub fn new() -> Player {
         // On a thread of its own: opening the device sets up COM for many threads (WASAPI) on the thread it
-        // runs on, and the window needs the main thread's COM for one (OLE), or it stops before it opens. Its
-        // device list is made then, once, so what the window asks later uses it from the main thread as it is.
-        let engine = std::thread::spawn(|| {
+        // runs on, and the window needs the main thread's COM for one (OLE), or it stops before it opens. The
+        // thread then stays, idle, so the COM it set up (and the device list made in it) lasts as long as the app.
+        let (made, engine) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let engine = unsafe { ssz_create() };
             let opened = unsafe { ssz_open(engine, c"".as_ptr()) };
             if opened != 0 {
                 crate::log::write("WARNING", &format!("no sound out: the default output did not open ({opened})"));
             }
-            Engine(engine)
-        })
-        .join()
-        .expect("the playback engine could not start");
-        Player(Mutex::new(engine))
+            let _ = made.send(Engine(engine));
+            loop {
+                std::thread::park();
+            }
+        });
+        Player(Mutex::new(engine.recv().expect("the playback engine could not start")))
     }
 
     fn engine(&self) -> *mut c_void {

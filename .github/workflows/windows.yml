@@ -94,16 +94,29 @@ jobs:
           # And opened as anyone would: its window comes up and stays (--check makes none, and 1.2.0's first
           # build closed at once on every PC, before its window).
           cat > window.ps1 <<'PS'
-          $p = Start-Process -FilePath $args[0] -PassThru
+          # What it writes to stderr (a panic's message) goes to a file; its exit code and, if it crashed, Windows'
+          # own record of the crash (the faulting module and exception) are said too.
+          $err = Join-Path $env:TEMP 'ssz-window-stderr.txt'
+          $p = Start-Process -FilePath $args[0] -PassThru -RedirectStandardError $err
+          $null = $p.Handle  # kept, so the exit code can still be read once it has gone
+          function Report($what) {
+            $p.WaitForExit(5000) | Out-Null
+            Write-Output "$what, exit code $($p.ExitCode) (0x$('{0:X8}' -f $p.ExitCode))"
+            if (Test-Path $err) { Get-Content $err -TotalCount 40 | ForEach-Object { "stderr: $_" } }
+            Get-WinEvent -FilterHashtable @{LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
+              Where-Object { $_.ProviderName -in 'Application Error', 'Windows Error Reporting' -or $_.Message -match 'stemsplitterz|msedgewebview2' } |
+              Select-Object -First 6 | ForEach-Object { "event: $($_.ProviderName): $(($_.Message -replace '\s+', ' ').Substring(0, [Math]::Min(400, ($_.Message -replace '\s+', ' ').Length)))" }
+            exit 2
+          }
           for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep 1; $p.Refresh()
-            if ($p.HasExited) { Write-Output "closed by itself, code $($p.ExitCode)"; exit 2 }
+            if ($p.HasExited) { Report "closed by itself before its window" }
             if ($p.MainWindowTitle -eq 'StemSplitterZ') { break }
           }
           Start-Sleep 5; $p.Refresh()
-          $title = $p.MainWindowTitle; $gone = $p.HasExited
-          if (-not $gone) { Stop-Process -Id $p.Id -Force }
-          if ($gone) { Write-Output "closed by itself after its window"; exit 2 }
+          if ($p.HasExited) { Report "closed by itself after its window" }
+          $title = $p.MainWindowTitle
+          Stop-Process -Id $p.Id -Force
           if ($title -ne 'StemSplitterZ') { Write-Output "no window after 40 s (title: '$title')"; exit 3 }
           Write-Output "the window opened and stayed"
           PS
