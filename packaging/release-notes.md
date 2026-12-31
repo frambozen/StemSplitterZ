@@ -3,8 +3,17 @@ plus the kick and the lead guitar on their own — with a mixer, metronome, chor
 stage outputs to practise and play along. Songs are never uploaded: everything runs on your Mac or PC.
 
 > **Pre-release, for testing the Windows version.** The Mac DMGs are 1.1.1's app under a new number: nothing has
-> changed for Mac users since 1.1.1. The Windows app is new and has so far only run on GitHub's build machines (no sound card,
-> no graphics card), so please report what works and what doesn't.
+> changed for Mac users since 1.1.1. The Windows app is new, and GPU support for AMD and Intel cards has not yet run
+> on a real card, so please report what works and what doesn't (with `%LOCALAPPDATA%\StemSplitterZ\StemSplitterZ.log`).
+
+## New in 1.2.1
+
+- **AMD and Intel graphics cards on Windows:** an AMD Radeon or Intel Arc with 4 GB or more now gets GPU support
+  too, through Microsoft's DirectML (a 210 MB download, once), for faster splits, High quality, the kick and the
+  lead guitar. A model that doesn't work on the card goes back to the processor. Not yet tried on a real card.
+- **The Windows app opens.** 1.2.0's first build closed at once on every PC, before its window appeared.
+- **A log on Windows.** The app's own warnings and errors, and a crash with its details, are written to
+  `%LOCALAPPDATA%\StemSplitterZ\StemSplitterZ.log`, and a crash is also said in a message.
 
 ## New in 1.2.0
 
@@ -17,7 +26,7 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
   for much faster splits, High quality, the kick and the lead guitar. Other PCs split on the processor.
 - Known differences on Windows: a tone clip is dragged to TONE3000 from Explorer ("Show clip in Explorer"), cue
   names are read by Windows' own voice (Indonesian only with that language pack), audio interfaces play through
-  Windows' shared mode (no ASIO yet), and AMD and Intel graphics are not used yet.
+  Windows' shared mode (no ASIO yet), and AMD and Intel graphics are not used yet (they are from 1.2.1).
 
 ## New in 1.1.1
 
@@ -49,8 +58,8 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
 ## Install (Mac)
 
 1. Download the DMG for your Mac below (Apple menu › About This Mac says which chip it has):
-   - **StemSplitterZ-1.2.0-apple-silicon.dmg** for an M1 or later
-   - **StemSplitterZ-1.2.0-intel.dmg** for an Intel Mac
+   - **StemSplitterZ-1.2.1-apple-silicon.dmg** for an M1 or later
+   - **StemSplitterZ-1.2.1-intel.dmg** for an Intel Mac
 
    Open it and drag **StemSplitterZ** onto **Applications**. If you have an earlier version, replace it; your
    songs and settings stay.
@@ -62,7 +71,7 @@ stage outputs to practise and play along. Songs are never uploaded: everything r
 
 ## Install (Windows)
 
-1. Download **StemSplitterZ_1.2.0_x64-setup.exe** below (Windows 10 or 11, 64-bit) and open it. Windows may say
+1. Download **StemSplitterZ_1.2.1_x64-setup.exe** below (Windows 10 or 11, 64-bit) and open it. Windows may say
    "Windows protected your PC", because the installer isn't signed with a paid certificate: click **More info**,
    then **Run anyway**. It asks for permission to install into Program Files.
 2. The first split downloads the standard model (about 105 MB). On a PC with an NVIDIA graphics card (4 GB or more),
