@@ -50,7 +50,10 @@ impl Player {
         // device list is made then, once, so what the window asks later uses it from the main thread as it is.
         let engine = std::thread::spawn(|| {
             let engine = unsafe { ssz_create() };
-            unsafe { ssz_open(engine, c"".as_ptr()) };
+            let opened = unsafe { ssz_open(engine, c"".as_ptr()) };
+            if opened != 0 {
+                crate::log::write("WARNING", &format!("no sound out: the default output did not open ({opened})"));
+            }
             Engine(engine)
         })
         .join()
@@ -95,6 +98,7 @@ impl Player {
             let path = CString::new(file.as_str()).map_err(|e| e.to_string())?;
             if ssz_song_stem(song, index as i32, path.as_ptr()) != 0 {
                 ssz_song_free(song);
+                crate::log::write("WARNING", &format!("a stem the engine could not read: {file}"));
                 return Err(format!("unreadable: {file}"));
             }
         }
@@ -222,6 +226,9 @@ pub fn open_device(player: State<Player>, uid: String) -> Result<i32, String> {
     let uid = CString::new(uid).map_err(|e| e.to_string())?;
     match unsafe { ssz_open(engine, uid.as_ptr()) } {
         0 => Ok(unsafe { ssz_open_outputs(engine) }),
-        error => Err(format!("the device did not open ({error})")),
+        error => {
+            crate::log::write("WARNING", &format!("the output {uid:?} did not open ({error})"));
+            Err(format!("the device did not open ({error})"))
+        }
     }
 }

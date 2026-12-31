@@ -5,6 +5,7 @@
 mod check;
 mod engine;
 mod helper;
+mod log;
 
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
@@ -45,24 +46,22 @@ fn menu_language(app: AppHandle, lang: String) -> Result<(), String> {
     app.set_menu(menu(&app, &lang).map_err(|e| e.to_string())?).map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// A crash is written to the log the helper uses, and on Windows also said in a message box: a Windows app has no
-/// console, so it would otherwise just close, without a word anywhere.
-fn report_crashes() {
-    std::panic::set_hook(Box::new(|info| {
+/// A crash is written to the log the helper uses, and in the window app on Windows also said in a message box: it
+/// has no console, so it would otherwise just close without a word. Not with --check, which nobody may be there to
+/// click away (a build machine).
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn report_crashes(boxed: bool) {
+    std::panic::set_hook(Box::new(move |info| {
         let text = format!("StemSplitterZ stopped: {info}");
-        let log = helper::support().join("StemSplitterZ.log");
-        let _ = std::fs::create_dir_all(helper::support());
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
-            use std::io::Write;
-            let _ = writeln!(file, "{text}");
-        }
+        log::write("ERROR", &format!("{text}\n{}", std::backtrace::Backtrace::force_capture()));
         eprintln!("{text}");
         #[cfg(windows)]
-        {
+        if boxed {
             #[link(name = "user32")]
             extern "system" {
                 fn MessageBoxW(window: *mut std::ffi::c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
             }
+            let log = helper::support().join("StemSplitterZ.log");
             let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
             let shown = format!("{text}\n\nThis is also written in {}", log.display());
             unsafe { MessageBoxW(std::ptr::null_mut(), wide(&shown).as_ptr(), wide("StemSplitterZ").as_ptr(), 0x10) };
@@ -71,9 +70,10 @@ fn report_crashes() {
 }
 
 fn main() {
-    report_crashes();
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--check") {
+    let checking = args.next().as_deref() == Some("--check");
+    report_crashes(!checking);
+    if checking {
         #[cfg(windows)]
         {
             // A Windows app has no console of its own: what the check says goes to the one it was started from.
@@ -88,6 +88,7 @@ fn main() {
         }
         return;
     }
+    log::started();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -105,6 +106,7 @@ fn main() {
             helper::helper_problem,
             helper::restart_helper,
             menu_language,
+            log::log_problem,
             helper::save_take,
             helper::voice_bytes,
             helper::show_folder,
@@ -125,5 +127,5 @@ fn main() {
             engine::device_changes,
         ])
         .run(tauri::generate_context!())
-        .expect("StemSplitterZ could not start");
+        .unwrap_or_else(|problem| panic!("StemSplitterZ could not start: {problem}"));
 }

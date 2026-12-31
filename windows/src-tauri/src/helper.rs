@@ -91,6 +91,7 @@ impl Helper {
             }
             Err(problem) => {
                 eprintln!("StemSplitterZ: {problem}");
+                crate::log::write("ERROR", &format!("the helper did not start: {problem}"));
                 *self.problem.lock().unwrap() = Some(problem);
             }
         }
@@ -141,6 +142,7 @@ impl Helper {
                 }
             }
             replies.lock().unwrap().clear(); // the helper stopped: everyone still waiting hears "helper"
+            crate::log::write("WARNING", "the helper stopped (on purpose after a GPU download; otherwise see its lines above)");
         });
         Ok((input, process))
     }
@@ -160,11 +162,19 @@ impl Helper {
         };
         if !sent {
             self.waiting.lock().unwrap().remove(&id);
+            crate::log::write("WARNING", &format!("{method}: the helper is not there to ask"));
             return Err("helper".into());
         }
-        let reply = reply.recv().map_err(|_| "helper".to_string())?;
+        let reply = reply.recv().map_err(|_| {
+            crate::log::write("WARNING", &format!("{method}: the helper stopped before it answered"));
+            "helper".to_string()
+        })?;
         match reply.get("error") {
-            Some(code) if !code.is_null() => Err(code.as_str().unwrap_or("internal").into()),
+            Some(code) if !code.is_null() => {
+                let code = code.as_str().unwrap_or("internal");
+                crate::log::write("WARNING", &format!("{method}: {code}"));
+                Err(code.into())
+            }
             _ => Ok(reply["result"].clone()),
         }
     }

@@ -1,6 +1,13 @@
 // StemSplitterZ's window, laid out as the Mac app's (MixerView.swift): the helper splits (ask), the engine plays (invoke).
 const { invoke } = window.__TAURI__.core;
 const { open } = window.__TAURI__.dialog;
+
+// What goes wrong in the page goes to the app's log too (%LOCALAPPDATA%\StemSplitterZ\StemSplitterZ.log).
+const logProblem = (level, text) => invoke("log_problem", { level, text: String(text) }).catch(() => {});
+window.addEventListener("error", (e) =>
+  logProblem("ERROR", `${e.message} (${e.filename?.split("/").pop()}:${e.lineno}:${e.colno})\n${e.error?.stack ?? ""}`));
+window.addEventListener("unhandledrejection", (e) =>
+  logProblem("WARNING", `unhandled: ${e.reason?.stack ?? e.reason}`));
 const $ = (id) => document.getElementById(id);
 
 // The engine's order of sources: stems 0-7, the click and the cues.
